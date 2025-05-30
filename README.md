@@ -1,6 +1,3 @@
-Here’s a professional and customized `README.md` file for your **Air Quality Monitoring Flutter App** that replaces the default one. This version reflects the scope, purpose, features, technologies used, and setup instructions suitable for a final year project.
-
----
 
 ````markdown
 # 🌬️ Air Quality Monitoring App – Final Year Project
