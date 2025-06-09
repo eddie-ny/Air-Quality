@@ -4,7 +4,7 @@ import '../providers/air_quality_provider.dart';
 // Removed the import for history_chart.dart
 import '../components/history_list.dart'; // Keep this import for the Records tab
 import 'package:intl/intl.dart';
-import 'package:flutter/foundation.dart'; // Import for debugPrint
+// Import for debugPrint
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({Key? key}) : super(key: key);

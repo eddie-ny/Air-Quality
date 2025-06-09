@@ -9,7 +9,7 @@ import 'providers/air_quality_provider.dart';
 import 'providers/settings_provider.dart';
 import 'providers/device_provider.dart';
 import 'firebase_options.dart';
-import 'package:flutter/foundation.dart'; // Import for debugPrint
+// Import for debugPrint
 
 
 void main() async {

@@ -2,9 +2,75 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/settings_provider.dart';
 import '../models/user_settings.dart';
+import '../services/firebase_service.dart'; // Import FirebaseService
+import 'package:firebase_auth/firebase_auth.dart'; // Import FirebaseAuthException
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({Key? key}) : super(key: key);
+
+  // Helper method to show an AlertDialog (reused/adapted from auth screens)
+  void _showAlertDialog(BuildContext context, String title, String message) {
+    showDialog(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: Text(title),
+          content: Text(message),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () {
+                Navigator.of(context).pop(); // Dismiss the dialog
+              },
+              child: const Text('OK'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  // Method to handle logout confirmation and process
+  Future<void> _confirmAndLogout(BuildContext context) async {
+    final bool confirm = await showDialog(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: const Text('Confirm Logout'),
+          content: const Text('Are you sure you want to log out?'),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false), // User cancels
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(true), // User confirms
+              child: const Text('Logout'),
+            ),
+          ],
+        );
+      },
+    ) ?? false; // Default to false if dialog is dismissed
+
+    if (confirm) {
+      try {
+        final firebaseService = Provider.of<FirebaseService>(context, listen: false);
+        await firebaseService.signOut(); // Call Firebase signOut method
+
+        // On successful logout, navigate back to the landing or login page
+        // pushNamedAndRemoveUntil clears the entire navigation stack
+        // so the user cannot go back to the authenticated sections.
+        Navigator.of(context).pushNamedAndRemoveUntil('/landing', (route) => false);
+        // Or if you want to go directly to login:
+        // Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+      } on FirebaseAuthException catch (e) {
+        // Handle specific Firebase Auth errors during logout (less common here)
+        _showAlertDialog(context, 'Logout Failed', 'An error occurred during logout: ${e.message}');
+      } catch (e) {
+        // Handle any other unexpected errors during logout
+        _showAlertDialog(context, 'Logout Error', 'Failed to log out: $e');
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -133,6 +199,18 @@ class SettingsScreen extends StatelessWidget {
                 trailing: const Icon(Icons.info_outline),
                 onTap: () => _showAboutDialog(context),
               ),
+
+              // --- Logout Button (New) ---
+              const Divider(),
+              ListTile(
+                title: const Text(
+                  'Logout',
+                  style: TextStyle(color: Colors.red), // Style the logout text
+                ),
+                trailing: const Icon(Icons.logout, color: Colors.red), // Logout icon
+                onTap: () => _confirmAndLogout(context), // Call the logout method
+              ),
+              const SizedBox(height: 20), // Add some bottom padding
             ],
           );
         },

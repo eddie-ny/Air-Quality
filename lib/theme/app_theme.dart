@@ -3,32 +3,30 @@ import 'package:flutter/material.dart';
 // Light color scheme
 const lightColorScheme = ColorScheme(
   brightness: Brightness.light,
-  primary: const Color(0xFF4CAF50),
+  primary: Color(0xFF4CAF50),
   onPrimary: Colors.white,
-  secondary: const Color(0xFF03A9F4),
+  secondary: Color(0xFF03A9F4),
   onSecondary: Colors.white,
-  error: const Color(0xFFE53935),
+  error: Color(0xFFE53935),
   onError: Colors.white,
   surface: Colors.white,
   onSurface: Colors.black,
-  // Custom colors for air quality status
-  tertiary: const Color(0xFFFFC107), // Warning color
+  tertiary: Color(0xFFFFC107), // Warning color
   onTertiary: Colors.black,
 );
 
 // Dark color scheme
 const darkColorScheme = ColorScheme(
   brightness: Brightness.dark,
-  primary: const Color(0xFF81C784),
+  primary: Color(0xFF81C784),
   onPrimary: Colors.black,
-  secondary: const Color(0xFF4FC3F7),
+  secondary: Color(0xFF4FC3F7),
   onSecondary: Colors.black,
-  error: const Color(0xFFEF5350),
+  error: Color(0xFFEF5350),
   onError: Colors.black,
-  surface: const Color(0xFF1E1E1E),
+  surface: Color(0xFF1E1E1E),
   onSurface: Colors.white,
-  // Custom colors for air quality status
-  tertiary: const Color(0xFFFFD54F), // Warning color
+  tertiary: Color(0xFFFFD54F), // Warning color
   onTertiary: Colors.black,
 );
 
@@ -45,7 +43,7 @@ class AppTheme {
   );
 }
 
-// Define constant air quality status colors
+// Your existing AirQualityColors class - REMAINS UNCHANGED
 class AirQualityColors {
   static const Color safe = Color(0xFF4CAF50);
   static const Color warning = Color(0xFFFFC107);
@@ -92,4 +90,22 @@ class AirQualityColors {
         );
     }
   }
+}
+
+// Updated: AuthUiColors now includes colors specific to the LandingPage
+class AuthUiColors {
+  static const Color primaryGreen = Color(0xFF4CAF50); // Matches AirQualityColors.safe
+  static const Color darkGreenGradient = Color(0xFF45A049); // For auth header gradient
+  static const Color darkerGreenGradient = Color(0xFF388E3C); // New: for landing page hero gradient
+  static const Color textDark = Color(0xFF1A1A1A);
+  static const Color textGrey = Color(0xFF666666);
+  static const Color backgroundLightGrey = Color(0xFFF8F9FA); // Background for benefits section
+  static const Color borderGrey = Color(0xFFE9ECEF);
+  static const Color disabledGreen = Color(0xFFA5D6A7);
+  static const Color white = Color(0xFFFFFFFF);
+
+  // New colors for LandingPage features/CTA
+  static const Color lightGreenBackground = Color(0xFFF1F8E9); // For feature icon background
+  static const Color lightGreyBorder = Color(0xFFF0F0F0);     // For feature card border
+  static const Color ctaLightGrey = Color(0xFFF5F5F5);        // For CTA gradient start
 }
