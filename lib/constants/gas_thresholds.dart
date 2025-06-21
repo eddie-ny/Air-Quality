@@ -7,22 +7,22 @@ class GasThresholds {
     'CO': {
       'safe': 9.0,       // Below 9 ppm is generally safe
       'warning': 35.0,   // 9-35 ppm is moderate concern
-      'danger': 70.0,    // Above 70 ppm is dangerous
+      'danger': 36.0,    // Above 36 ppm is dangerous
     },
     'CO2': {
       'safe': 1000.0,    // Below 1000 ppm is generally safe
       'warning': 2000.0, // 1000-2000 ppm is moderate concern
-      'danger': 5000.0,  // Above 5000 ppm is dangerous
+      'danger': 2001.0,  // Above 2001 ppm is dangerous
     },
     'CH4': {
       'safe': 1000.0,    // Below 1000 ppm is generally safe
       'warning': 5000.0, // 1000-5000 ppm is moderate concern
-      'danger': 10000.0, // Above 10000 ppm is dangerous
+      'danger': 5001.0, // Above 5001 ppm is dangerous
     },
     'LPG': {
       'safe': 1000.0,    // Below 1000 ppm is generally safe
       'warning': 2000.0, // 1000-2000 ppm is moderate concern
-      'danger': 5000.0,  // Above 5000 ppm is dangerous
+      'danger': 2001.0,  // Above 2001 ppm is dangerous
     },
     'Smoke': {
       'safe': 100.0,     // Below 100 ppm is generally safe
