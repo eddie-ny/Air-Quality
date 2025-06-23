@@ -1,276 +1,265 @@
-import 'dart:async';
+import 'dart:async'; // For StreamSubscription and Timer
 import 'package:flutter/foundation.dart';
+import 'package:provider/provider.dart'; // Ensure this is imported for context.read or Provider.of
 import '../models/air_quality_data.dart';
-import '../services/firebase_service.dart';
-import '../services/esp32_service.dart';
-import '../services/notification_service.dart';
-import '../providers/settings_provider.dart'; // Import the SettingsProvider
-// You might need to import NotificationType if not defined in NotificationService
-// import '../services/notification_service.dart'; // Ensure NotificationType is accessible
-
+import '../services/firebase_service.dart'; // Import FirebaseService
+import '../services/esp32_service.dart'; // Import ESP32Service
+import '../services/notification_service.dart'; // Ensure NotificationType is accessible here too
+import '../providers/settings_provider.dart';
 
 class AirQualityProvider with ChangeNotifier {
-  // These services can be created directly or potentially injected via constructor/Provider
-  // For simplicity, keeping them created directly here as singletons/instances.
-  final ESP32Service _esp32Service = ESP32Service();
-  // Get the singleton instance of NotificationService
-  final NotificationService _notificationService = NotificationService();
-
-
-  final SettingsProvider _settingsProvider; // Store the SettingsProvider instance
+  final FirebaseService _firebaseService;
+  final ESP32Service _esp32Service;
+  final NotificationService _notificationService; // Assuming NotificationService is also provided/singleton
+  final SettingsProvider _settingsProvider;
 
   AirQualityData? _currentData;
   List<AirQualityData> _historyData = [];
   bool _isLoading = false;
   String _error = '';
-  Timer? _refreshTimer;
+  Timer? _refreshTimer; // For Firebase RTDB/Cloud Function driven updates
+  StreamSubscription<AirQualityData?>? _bleDataSubscription; // For continuous BLE updates
+  StreamSubscription<AirQualityData?>? _firebaseDataSubscription; // For continuous Firebase RTDB updates
+
+  String? _activeDeviceId; // Device ID of the currently active device (selected by user)
 
   AirQualityData? get currentData => _currentData;
   List<AirQualityData> get historyData => _historyData;
   bool get isLoading => _isLoading;
   String get error => _error;
+  String? get activeDeviceId => _activeDeviceId; // Expose active device ID
 
-  // --- Modified Constructor to accept SettingsProvider ---
-  AirQualityProvider(this._settingsProvider) {
-    debugPrint('AQProvider: Initializing AirQualityProvider with SettingsProvider');
-    // Start the initial refresh timer based on current settings
-    _startDataRefresh();
-    // Listen for changes in SettingsProvider to update the timer
+  // Constructor now accepts all necessary services via dependency injection
+  AirQualityProvider(this._settingsProvider, this._firebaseService, this._esp32Service, this._notificationService) {
+    debugPrint('AQProvider: Initializing AirQualityProvider with all dependencies.');
     _settingsProvider.addListener(_onSettingsChanged);
+    _onSettingsChanged(); // Initial setup for timer based on settings
 
-    // Apply data retention settings when provider is created (Optional - choose when to run this)
-    // For a simple project, maybe running it once at startup or periodically is sufficient.
-    // applyDataRetentionSetting(); // Uncomment if you want to delete old data on startup
+    // Listen to BLE data stream from ESP32Service IF there's a connected device
+    // This typically happens after a device is selected/connected in DeviceProvider
+    // but the listener itself is set up here.
+    // _startListeningToBLEData(); // This is called by setActiveDevice when a device is chosen
   }
-  // --- End Modified Constructor ---
 
-
-  // --- New Method to handle settings changes ---
-  void _onSettingsChanged() {
-    debugPrint('AQProvider: Settings changed. Checking if refresh interval changed.');
-     // You could specifically check if only the refresh interval changed if needed
-     // if (_settingsProvider.settings.refreshInterval != previousInterval) { ... }
-
-    // Restart the timer with the new interval from settings
-    _startDataRefresh();
-
-    // You could also trigger applying data retention here if you want it
-    // to run whenever settings change (e.g., if user changes retention period)
-    // applyDataRetentionSetting(); // Uncomment if you want to delete old data when settings change
-  }
-  // --- End New Method ---
-
-  // --- Modified _startDataRefresh to use settings ---
-  void _startDataRefresh() {
-    debugPrint('AQProvider: _startDataRefresh START');
-    // Cancel existing timer if it exists
-    _refreshTimer?.cancel();
-    debugPrint('AQProvider: Existing timer cancelled');
-
-    // Get the refresh interval from SettingsProvider (in seconds)
-    final int refreshIntervalSeconds = _settingsProvider.settings.refreshInterval;
-    debugPrint('AQProvider: Getting refresh interval from settings: $refreshIntervalSeconds seconds');
-
-
-    // Create a new timer that fetches data periodically
-    // Use the interval from settings
-    if (refreshIntervalSeconds > 0) { // Prevent timer with 0 interval
-      _refreshTimer = Timer.periodic(Duration(seconds: refreshIntervalSeconds), (_) {
-        debugPrint('AQProvider: Timer triggered fetchLatestData.');
-        fetchLatestData();
-      });
-       debugPrint('AQProvider: New timer started ($refreshIntervalSeconds seconds interval)');
-    } else {
-      debugPrint('AQProvider: Refresh interval is 0 or less, timer not started.');
-      _refreshTimer = null; // Ensure timer is null if not started
+  // New method to set the active device. Call this from DeviceProvider or a UI widget.
+  void setActiveDevice(String? deviceId) {
+    if (_activeDeviceId == deviceId) {
+      debugPrint('AQProvider: setActiveDevice: Device already active or null. No change.');
+      return;
     }
+    _activeDeviceId = deviceId;
+    _currentData = null; // Clear old data for new device
+    _historyData = [];
+    _error = '';
+    notifyListeners();
 
-    debugPrint('AQProvider: _startDataRefresh END');
-  }
-  // --- End Modified _startDataRefresh ---
+    debugPrint('AQProvider: Active device set to: $activeDeviceId');
 
-
-  Future<void> fetchLatestData() async {
-    debugPrint('AQProvider: fetchLatestData START');
-    try {
-      debugPrint('AQProvider: fetchLatestData - Inside try block, setting isLoading = true');
-      _isLoading = true;
-      notifyListeners();
-      debugPrint('AQProvider: fetchLatestData - notifyListeners called (isLoading = true)');
-
-      // First try to get data from ESP32
-      debugPrint('AQProvider: fetchLatestData - Calling _esp32Service.fetchAirQualityData...');
-      final espData = await _esp32Service.fetchAirQualityData();
-      debugPrint('AQProvider: fetchLatestData - _esp32Service.fetchAirQualityData returned: ${espData != null ? "Data found" : "Null"}');
-
-
-      if (espData != null) {
-        debugPrint('AQProvider: fetchLatestData - ESP Data found. Setting _currentData and saving.');
-        _currentData = espData;
-
-        // Save data to Firebase for history
-        debugPrint('AQProvider: fetchLatestData - Calling FirebaseService().saveAirQualityData...');
-        // Use Provider.of here if FirebaseService was provided via MultiProvider without ProxyProvider
-        // await Provider.of<FirebaseService>(context, listen: false).saveAirQualityData(espData);
-        await FirebaseService().saveAirQualityData(espData); // Keeping direct call assuming FirebaseService is a singleton or stateless utility
-
-
-        debugPrint('AQProvider: fetchLatestData - FirebaseService().saveAirQualityData returned.');
-
-
-        // Check if alert needs to be sent (using settings from _settingsProvider)
-        debugPrint('AQProvider: fetchLatestData - Checking and sending alerts...');
-        _checkAndSendAlerts(espData);
-        debugPrint('AQProvider: fetchLatestData - Alert check complete.');
-
-      } else {
-        debugPrint('AQProvider: fetchLatestData - ESP Data not found. Falling back to Firebase latest.');
-        // If ESP32 is not available, try to get latest data from Firebase
-        debugPrint('AQProvider: fetchLatestData - Calling FirebaseService().getLatestAirQualityData...');
-         // Use Provider.of here if FirebaseService was provided via MultiProvider without ProxyProvider
-        // final firebaseData = await Provider.of<FirebaseService>(context, listen: false).getLatestAirQualityData();
-        final firebaseData = await FirebaseService().getLatestAirQualityData(); // Keeping direct call assuming FirebaseService is a singleton or stateless utility
-
-        debugPrint('AQProvider: fetchLatestData - FirebaseService().getLatestAirQualityData returned: ${firebaseData != null ? "Data found" : "Null"}');
-
-        if (firebaseData != null) {
-          debugPrint('AQProvider: fetchLatestData - Firebase latest data found. Setting _currentData.');
-          _currentData = firebaseData;
+    // Manage BLE connection and Firebase RTDB data stream for this active device
+    if (deviceId != null) {
+      // Connect to BLE device if not already connected
+      _esp32Service.connectToDeviceById(deviceId).then((connected) {
+        if (connected) {
+          debugPrint('AQProvider: Successfully connected to active device via BLE.');
+          _startListeningToBLEData(); // Start BLE data stream
+        } else {
+          debugPrint('AQProvider: Failed to connect to active device via BLE.');
+          _bleDataSubscription?.cancel(); // Cancel BLE listener if connection failed
+          _bleDataSubscription = null;
         }
-      }
-
-      _error = '';
-      debugPrint('AQProvider: fetchLatestData - Error cleared.');
-    } catch (e) {
-      debugPrint('AQProvider: fetchLatestData - CAUGHT ERROR!');
-      _error = 'Failed to fetch air quality data: ${e.toString()}';
-      debugPrint('AQProvider: fetchLatestData - Error message set: $_error');
-    } finally {
-      debugPrint('AQProvider: fetchLatestData - FINALLY block reached.');
-      _isLoading = false;
-      debugPrint('AQProvider: fetchLatestData - isLoading = false.');
-      notifyListeners();
-      debugPrint('AQProvider: fetchLatestData - notifyListeners called in finally.');
+      });
+      _startFirebaseRealtimeDataListener(); // Always start Firebase listener for primary data
+    } else {
+      // No active device, disconnect BLE and cancel all subscriptions
+      _esp32Service.disconnectFromDevice();
+      _bleDataSubscription?.cancel();
+      _bleDataSubscription = null;
+      _firebaseDataSubscription?.cancel();
+      _firebaseDataSubscription = null;
     }
-    debugPrint('AQProvider: fetchLatestData END');
+  }
+
+  void _onSettingsChanged() {
+    debugPrint('AQProvider: Settings changed. Reconfiguring data refresh.');
+    _startFirebaseRealtimeDataRefreshTimer(); // Restart timer for Firebase updates
+    applyDataRetentionSetting(); // Apply data retention if setting changes
+  }
+
+  // --- Firebase Realtime Database Data Refresh Timer ---
+  // This timer ensures the primary Firebase RTDB stream is active and can trigger updates.
+  void _startFirebaseRealtimeDataRefreshTimer() {
+    debugPrint('AQProvider: _startFirebaseRealtimeDataRefreshTimer START');
+    _refreshTimer?.cancel(); // Cancel existing timer
+    debugPrint('AQProvider: Existing Firebase refresh timer cancelled.');
+
+    final int refreshIntervalSeconds = _settingsProvider.settings.refreshInterval;
+    debugPrint('AQProvider: Getting refresh interval from settings: $refreshIntervalSeconds seconds.');
+
+    if (refreshIntervalSeconds > 0) {
+      _refreshTimer = Timer.periodic(Duration(seconds: refreshIntervalSeconds), (_) {
+        debugPrint('AQProvider: Firebase refresh timer triggered. Re-ensuring Firebase listener.');
+        _startFirebaseRealtimeDataListener(); // Ensure listener is always active
+      });
+      debugPrint('AQProvider: New Firebase refresh timer started ($refreshIntervalSeconds seconds interval).');
+    } else {
+      debugPrint('AQProvider: Refresh interval is 0 or less, Firebase timer not started.');
+      _refreshTimer = null;
+    }
+    debugPrint('AQProvider: _startFirebaseRealtimeDataRefreshTimer END');
+  }
+
+  // --- Firebase Realtime Database Stream Listener for Current Data ---
+  // This listener provides continuous updates to _currentData from the Cloud Function's output.
+  void _startFirebaseRealtimeDataListener() {
+    _firebaseDataSubscription?.cancel(); // Cancel old listener
+    if (_activeDeviceId == null) {
+      debugPrint('AQProvider: No active device ID to listen to Firebase for.');
+      _currentData = null;
+      notifyListeners();
+      return;
+    }
+
+    debugPrint('AQProvider: Starting Firebase RTDB listener for device: $_activeDeviceId.');
+    _firebaseDataSubscription = _firebaseService.getLatestProcessedAirQualityDataStream(_activeDeviceId!)
+        .listen((data) {
+          if (data != null) {
+            _currentData = data;
+            _error = '';
+            notifyListeners();
+            debugPrint('AQProvider: Firebase RTDB update received for $_activeDeviceId: PPM=${data.ppm}'); // data.ppm now exists
+            _checkAndSendAlerts(data); // Check alerts based on processed data
+          } else {
+            _currentData = null;
+            _error = 'No recent processed data for this device from Firebase.';
+            notifyListeners();
+            debugPrint('AQProvider: Firebase RTDB update received: No data for $_activeDeviceId.');
+          }
+        }, onError: (e) { // Correct error handling for .listen
+          _error = 'Error from Firebase RTDB stream: $e';
+          _currentData = null;
+          notifyListeners();
+          debugPrint('AQProvider: Firebase RTDB stream error: $e');
+        });
+  }
+
+  // --- BLE Data Stream Listener for Local Updates ---
+  // This listener updates _currentData based on direct BLE communication.
+  // It runs in parallel with Firebase RTDB stream. You decide priority.
+  void _startListeningToBLEData() {
+    _bleDataSubscription?.cancel(); // Cancel any existing BLE subscription
+    if (_esp32Service.getConnectedDevice() == null) {
+      debugPrint('AQProvider: No BLE device connected for stream. Skipping BLE data listener.');
+      notifyListeners();
+      return;
+    }
+
+    debugPrint('AQProvider: Starting BLE data stream listener.');
+    _bleDataSubscription = _esp32Service.onDataReceived.listen((data) {
+      if (data != null) {
+        _currentData = data; // Update currentData from BLE (taking precedence for "live")
+        _error = '';
+        notifyListeners();
+        debugPrint('AQProvider: BLE data update received: PPM=${data.ppm}'); // data.ppm now exists
+      } else {
+        debugPrint('AQProvider: BLE data stream received null/empty data.');
+      }
+    }, onError: (e) { // Correct error handling for .listen
+      debugPrint('AQProvider: Error from BLE data stream: $e');
+    });
+  }
+
+  // This method's role shifts. It primarily ensures listeners are active for the active device.
+  Future<void> fetchLatestData() async {
+    debugPrint('AQProvider: fetchLatestData called. Ensuring listeners are active for device: $_activeDeviceId.');
+    _isLoading = true;
+    _error = '';
+    notifyListeners();
+
+    _startFirebaseRealtimeDataListener(); // Ensure Firebase RTDB listener is active
+    _startListeningToBLEData(); // Also ensure BLE listener is active
+
+    await Future.delayed(const Duration(milliseconds: 500)); // Short delay for initial state update
+    _isLoading = false;
+    notifyListeners();
+    debugPrint('AQProvider: fetchLatestData (initial check) complete.');
   }
 
   Future<void> fetchHistoryData({int days = 7}) async {
-    debugPrint('AQProvider: fetchHistoryData START - days: $days');
-    try {
-      debugPrint('AQProvider: fetchHistoryData - Inside try block, setting isLoading = true');
-      _isLoading = true;
+    debugPrint('AQProvider: fetchHistoryData START - days: $days, device: $_activeDeviceId');
+    if (_activeDeviceId == null) {
+      _error = 'No active device selected to fetch history for.';
       notifyListeners();
-      debugPrint('AQProvider: fetchHistoryData - notifyListeners called (isLoading = true)');
+      return;
+    }
+
+    try {
+      _isLoading = true;
+      _error = '';
+      notifyListeners();
 
       final endDate = DateTime.now();
       final startDate = endDate.subtract(Duration(days: days));
-      debugPrint('AQProvider: fetchHistoryData - Date Range calculated: ${startDate.toIso8601String()} to ${endDate.toIso8601String()}');
+      debugPrint('AQProvider: fetchHistoryData - Date Range: ${startDate.toIso8601String()} to ${endDate.toIso8601String()}');
 
-      debugPrint('AQProvider: fetchHistoryData - ABOUT TO CALL FirebaseService.getAirQualityHistory...');
-      // Use Provider.of here if FirebaseService was provided via MultiProvider without ProxyProvider
-      // _historyData = await Provider.of<FirebaseService>(context, listen: false).getAirQualityHistory(startDate, endDate);
-       _historyData = await FirebaseService().getAirQualityHistory(startDate, endDate); // Keeping direct call assuming FirebaseService is a singleton or stateless utility
-
-      debugPrint('AQProvider: fetchHistoryData - FirebaseService.getAirQualityHistory RETURNED.');
+      // Call FirebaseService to get processed history data from RTDB
+      _historyData = await _firebaseService.getHistoricalProcessedAirQualityData(_activeDeviceId!, startDate, endDate);
 
       debugPrint('AQProvider: fetchHistoryData - Fetched ${_historyData.length} history records.');
-      _error = '';
-      debugPrint('AQProvider: fetchHistoryData - Error cleared.');
+      _error = ''; // Clear error on success
 
     } catch (e) {
-      debugPrint('AQProvider: fetchHistoryData - CAUGHT ERROR!');
+      debugPrint('AQProvider: fetchHistoryData - CAUGHT ERROR: $e');
       _error = 'Failed to fetch history data: ${e.toString()}';
-      debugPrint('AQProvider: fetchHistoryData - Error message set: $_error');
     } finally {
-      debugPrint('AQProvider: fetchHistoryData - FINALLY block reached.');
       _isLoading = false;
-      debugPrint('AQProvider: fetchHistoryData - isLoading = false.');
       notifyListeners();
-      debugPrint('AQProvider: fetchHistoryData - notifyListeners called in finally.');
+      debugPrint('AQProvider: fetchHistoryData END.');
     }
-    debugPrint('AQProvider: fetchHistoryData END');
   }
 
-   // --- Modified _checkAndSendAlerts to use settings ---
-  void _checkAndSendAlerts(AirQualityData data) {
+   // _checkAndSendAlerts now uses processed data (PPM, status, recommendation)
+   void _checkAndSendAlerts(AirQualityData data) {
     debugPrint('AQProvider: _checkAndSendAlerts START');
     // Check if notifications are enabled in settings
     if (!_settingsProvider.settings.notificationsEnabled) {
       debugPrint('AQProvider: _checkAndSendAlerts - Notifications are disabled in settings. Skipping alerts.');
-      return; // Do not send alerts if notifications are off
+      return;
     }
-     debugPrint('AQProvider: _checkAndSendAlerts - Notifications are enabled in settings. Proceeding with checks.');
+    debugPrint('AQProvider: _checkAndSendAlerts - Notifications enabled. Checking status: ${data.overallStatus}.');
 
-
+    // Use the overallStatus and recommendation directly from the processed AirQualityData
     if (data.overallStatus.toLowerCase() == 'danger') {
-      debugPrint('AQProvider: _checkAndSendAlerts - Danger status detected.');
-      final criticalGas = data.criticalReading;
-      if (criticalGas != null && _settingsProvider.settings.gasAlerts[criticalGas.name] == true) { // Check if alerts for this specific gas are enabled
-         debugPrint('AQProvider: _checkAndSendAlerts - Alerts enabled for ${criticalGas.name}. Sending Danger notification.');
-        // --- Use the NotificationService instance ---
-        _notificationService.showNotification(
-          title: 'Dangerous Air Quality Detected!',
-          body: '${criticalGas.name} levels are dangerously high at ${criticalGas.value} ${criticalGas.unit}',
-          type: NotificationType.danger, // Make sure NotificationType is accessible (imported or defined)
-          payload: 'danger_alert', // Optional payload
-          playSound: _settingsProvider.settings.soundEnabled, // Pass setting
-          vibrate: _settingsProvider.settings.vibrationEnabled, // Pass setting
-        );
-         // --- End NotificationService call ---
-      } else {
-          debugPrint('AQProvider: _checkAndSendAlerts - Alerts disabled for ${criticalGas?.name ?? "critical gas"}. Not sending Danger notification.');
-      }
+      debugPrint('AQProvider: _checkAndSendAlerts - Danger status detected. Sending notification.');
+      _notificationService.showNotification(
+        title: 'Dangerous Air Quality Detected!',
+        body: data.recommendation, // Use processed recommendation
+        type: NotificationType.danger,
+        payload: 'danger_alert_${data.timestamp.millisecondsSinceEpoch}',
+        playSound: _settingsProvider.settings.soundEnabled,
+        vibrate: _settingsProvider.settings.vibrationEnabled,
+      );
     } else if (data.overallStatus.toLowerCase() == 'warning') {
-      debugPrint('AQProvider: _checkAndSendAlerts - Warning status detected.');
-      final warningGas = data.criticalReading; // Assuming criticalReading is also used for warning
-      if (warningGas != null && _settingsProvider.settings.gasAlerts[warningGas.name] == true) { // Check if alerts for this specific gas are enabled
-         debugPrint('AQProvider: _checkAndSendAlerts - Alerts enabled for ${warningGas.name}. Sending Warning notification.');
-        // --- Use the NotificationService instance ---
-        _notificationService.showNotification(
-          title: 'Air Quality Warning',
-          body: '${warningGas.name} levels are elevated at ${warningGas.value} ${warningGas.unit}',
-          type: NotificationType.warning, // Make sure NotificationType is accessible (imported or defined)
-           payload: 'warning_alert', // Optional payload
-           playSound: _settingsProvider.settings.soundEnabled, // Pass setting
-          vibrate: _settingsProvider.settings.vibrationEnabled, // Pass setting
-        );
-         // --- End NotificationService call ---
-      } else {
-           debugPrint('AQProvider: _checkAndSendAlerts - Alerts disabled for ${warningGas?.name ?? "warning gas"}. Not sending Warning notification.');
-      }
-    } else { // Handle other statuses like 'safe', 'info', 'unknown'
-        debugPrint('AQProvider: _checkAndSendAlerts - Status is safe or info, no alerts needed.');
-        // Optionally clear old alerts here
-        // NotificationService().cancelAllNotifications(); // Example
+      debugPrint('AQProvider: _checkAndSendAlerts - Warning status detected. Sending notification.');
+      _notificationService.showNotification(
+        title: 'Air Quality Warning',
+        body: data.recommendation, // Use processed recommendation
+        type: NotificationType.warning,
+        payload: 'warning_alert_${data.timestamp.millisecondsSinceEpoch}',
+        playSound: _settingsProvider.settings.soundEnabled,
+        vibrate: _settingsProvider.settings.vibrationEnabled,
+      );
+    } else {
+      debugPrint('AQProvider: _checkAndSendAlerts - Status is safe, no alerts needed.');
     }
-     debugPrint('AQProvider: _checkAndSendAlerts END');
-  }
-  // --- End Modified _checkAndSendAlerts ---
-
-
-  @override
-  void dispose() {
-    debugPrint('AQProvider: Disposing AirQualityProvider. Cancelling timer and removing settings listener.');
-    _refreshTimer?.cancel();
-    // --- Remove the listener when the provider is disposed ---
-    _settingsProvider.removeListener(_onSettingsChanged);
-    // --- End Remove Listener ---
-    super.dispose();
+    debugPrint('AQProvider: _checkAndSendAlerts END');
   }
 
-   // --- Add a method to delete old data triggered by settings (Optional) ---
-   // This method could be called from the SettingsProvider itself after updating the setting,
-   // or periodically from here, or on startup.
    Future<void> applyDataRetentionSetting() async {
      final retentionDays = _settingsProvider.settings.dataRetentionDays;
      debugPrint('AQProvider: Applying data retention setting. Deleting data older than $retentionDays days.');
-     if (retentionDays > 0) { // Don't delete if retention is 0 (keep all)
+     if (retentionDays > 0) {
         try {
-          // Use Provider.of here if FirebaseService was provided via MultiProvider without ProxyProvider
-          // await Provider.of<FirebaseService>(context, listen: false).deleteOldData(retentionDays);
-          await FirebaseService().deleteOldData(retentionDays); // Keeping direct call
-
+          await _firebaseService.deleteOldData(retentionDays); // Using the FirebaseService instance
           debugPrint('AQProvider: Old data deleted successfully.');
         } catch (e) {
           debugPrint('AQProvider: Failed to delete old data: $e');
@@ -281,5 +270,14 @@ class AirQualityProvider with ChangeNotifier {
         debugPrint('AQProvider: Data retention set to 0 or less, skipping data deletion.');
      }
    }
-   // --- End Data Retention Method ---
+
+  @override
+  void dispose() {
+    debugPrint('AQProvider: Disposing AirQualityProvider. Cancelling all subscriptions and removing settings listener.');
+    _refreshTimer?.cancel();
+    _bleDataSubscription?.cancel(); // Cancel BLE stream
+    _firebaseDataSubscription?.cancel(); // Cancel Firebase stream
+    _settingsProvider.removeListener(_onSettingsChanged);
+    super.dispose();
+  }
 }

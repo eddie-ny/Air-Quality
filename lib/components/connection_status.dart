@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/device_provider.dart';
-import '../models/device.dart';
+import '../models/device.dart'; // Import Device model
 
 class ConnectionStatusWidget extends StatelessWidget {
   const ConnectionStatusWidget({Key? key}) : super(key: key);
@@ -10,54 +10,65 @@ class ConnectionStatusWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     return Consumer<DeviceProvider>(
       builder: (context, provider, child) {
-        final device = provider.connectedDevice;
-        
-        return Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 8,
-          ),
-          decoration: BoxDecoration(
-            color: _getStatusColor(device?.connectionStatus).withOpacity(0.1),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: _getStatusColor(device?.connectionStatus).withOpacity(0.3),
-              width: 1,
-            ),
-          ),
-          child: Row(
-            children: [
-              _getStatusIcon(device?.connectionStatus),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _getStatusText(device),
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: _getStatusColor(device?.connectionStatus),
-                      ),
-                    ),
-                    if (device != null)
+        final device = provider.connectedDevice; // Access getter (now correctly defined)
+        Color color;
+        String statusText;
+
+        if (device != null && device.connectionStatus == ConnectionStatus.connected) {
+          color = Colors.green;
+          statusText = 'Connected to ${device.name}';
+        } else if (device != null && device.connectionStatus == ConnectionStatus.connecting) {
+          color = Colors.orange;
+          statusText = 'Connecting to ${device.name}...';
+        } else if (device != null && device.connectionStatus == ConnectionStatus.disconnected) { // Explicitly check disconnected
+          color = Colors.grey;
+          statusText = 'Disconnected from ${device.name}';
+        } else if (device != null && device.connectionStatus == ConnectionStatus.error) {
+           color = Colors.red;
+           statusText = 'Connection Error with ${device.name}';
+        }
+        else { // device is null
+          color = Colors.grey;
+          statusText = 'No Device Connected';
+        }
+
+        return Card(
+          margin: EdgeInsets.zero,
+          color: color.withOpacity(0.1),
+          child: Padding(
+            padding: const EdgeInsets.all(12.0),
+            child: Row(
+              children: [
+                _getStatusIcon(device?.connectionStatus),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                       Text(
-                        device.name,
-                        style: Theme.of(context).textTheme.bodySmall,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        statusText, // Uses the dynamically determined statusText
+                        style: TextStyle(color: color, fontWeight: FontWeight.bold),
                       ),
-                  ],
+                      if (device != null && device.name.isNotEmpty) // Show device name if available
+                        Text(
+                          device.name,
+                          style: Theme.of(context).textTheme.bodySmall,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-              if (device == null)
-                TextButton(
-                  onPressed: () {
-                    Navigator.pushNamed(context, '/devices');
-                  },
-                  child: const Text('Connect'),
-                ),
-            ],
+                if (device == null || device.connectionStatus != ConnectionStatus.connected) // Offer connect if not connected
+                  TextButton(
+                    onPressed: () {
+                      // Navigate to the Device screen to allow user to connect
+                      Navigator.pushNamed(context, '/devices');
+                    },
+                    child: const Text('Connect'),
+                  ),
+              ],
+            ),
           ),
         );
       },

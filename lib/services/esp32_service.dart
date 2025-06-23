@@ -81,7 +81,7 @@ class ESP32Service {
     }
   }
 
-  // --- Connect to Device ---
+  // --- Connect to Device (main connection method) ---
   Future<bool> connectToDevice(BluetoothDevice device) async {
     // Check if already connected to this specific device
     if (_connectedDevice?.remoteId == device.remoteId && _connectedDevice?.isConnected == true) {
@@ -103,6 +103,16 @@ class ESP32Service {
       _connectedDevice = null; // Clear connected device on failure
       return false;
     }
+  }
+
+  // Helper method to connect by ID - this is the one causing "not found" error for user
+  Future<bool> connectToDeviceById(String remoteId) async {
+    final btDevice = await findDeviceByRemoteId(remoteId);
+    if (btDevice == null) {
+      debugPrint('ESP32Service: Device not found by remote ID: $remoteId');
+      return false;
+    }
+    return await connectToDevice(btDevice);
   }
 
   // --- Disconnect from Device ---
@@ -222,6 +232,7 @@ class ESP32Service {
   // --- Data Transmission Methods (Read/Notify from ESP32 via BLE) ---
 
   // Fetches a single data reading (useful for initial checks or specific requests)
+  // Renamed from original 'fetchAirQualityData' to avoid confusion and match 'readOnce' semantic.
   Future<AirQualityData?> readAirQualityDataOnce() async {
     if (!isConnected() || _connectedDevice == null) {
       debugPrint("ESP32Service: Not connected for single data read.");
@@ -262,54 +273,63 @@ class ESP32Service {
   }
 
   // Provides a stream for continuous data updates via BLE notifications
-  Stream<AirQualityData?> get onDataReceived {
+  // FIX: Converted to async* generator for correct Stream implementation
+  Stream<AirQualityData?> get onDataReceived async* {
     if (!isConnected() || _connectedDevice == null) {
-      debugPrint("ESP32Service: Not connected for data stream. Returning empty stream.");
-      return Stream.value(null); // Return a stream with a single null value if not connected
+      debugPrint("ESP32Service: Not connected for data stream. Yielding null and completing.");
+      yield null; // Emit a single null value and then close the stream
+      return; // End the async* function
     }
 
-    BluetoothCharacteristic? characteristic;
+    try {
+      // Discover services first
+      List<BluetoothService> services = await _connectedDevice!.discoverServices();
+      BluetoothCharacteristic? characteristic;
 
-    // Use a Future to ensure services are discovered before setting up the stream listener
-    return _connectedDevice!.discoverServices().then((services) {
+      // Find the data characteristic within discovered services
       for (BluetoothService service in services) {
         if (service.uuid.toString() == serviceUUID) {
           for (BluetoothCharacteristic char in service.characteristics) {
             if (char.uuid.toString() == dataCharacteristicUUID) {
               characteristic = char;
-              break;
+              break; // Found it, exit inner loop
             }
           }
+        }
+        if (characteristic != null) {
+          break; // Found it, exit outer loop
         }
       }
 
       if (characteristic != null) {
         debugPrint("ESP32Service: Subscribing to data characteristic notifications.");
-        characteristic!.setNotifyValue(true); // Enable notifications for this characteristic
+        // Enable notifications for this characteristic. Await ensures command is sent.
+        await characteristic!.setNotifyValue(true);
 
-        // Return the stream of value changes from the characteristic
-        return characteristic!.lastValueStream.map((value) {
+        // Yield values from the characteristic's lastValueStream as they arrive
+        await for (final value in characteristic!.lastValueStream) {
           if (value.isEmpty) {
-            debugPrint("ESP32Service: Received empty BLE data packet.");
-            return null;
+            debugPrint("ESP32Service: Received empty BLE data packet from stream.");
+            yield null; // Emit null for empty packets
+            continue; // Continue listening for next packet
           }
           try {
             String dataString = utf8.decode(value);
             Map<String, dynamic> jsonData = jsonDecode(dataString);
-            // debugPrint("ESP32Service: Decoded BLE data: $dataString"); // Uncomment for verbose logging
-            return AirQualityData.fromJson(jsonData);
+            // debugPrint("ESP32Service: Decoded BLE stream data: $dataString"); // Uncomment for verbose logging
+            yield AirQualityData.fromJson(jsonData); // Emit the parsed data
           } catch (e) {
-            debugPrint('ESP32Service: Error decoding BLE data: $e');
-            return null;
+            debugPrint('ESP32Service: Error decoding BLE stream data: $e');
+            yield null; // Emit null on decoding error
           }
-        });
+        }
       } else {
-        debugPrint("ESP32Service: Data characteristic not found for stream. Returning empty stream.");
-        return Stream.value(null);
+        debugPrint("ESP32Service: Data characteristic not found for stream. Yielding null and completing.");
+        yield null; // Emit null and then close the stream as characteristic not found
       }
-    }).onError((error, stackTrace) {
-      debugPrint('ESP32Service: Error discovering services for data stream: $error');
-      return Stream.value(null);
-    });
+    } catch (e) {
+      debugPrint('ESP32Service: Error during service discovery or stream setup: $e');
+      yield null; // Emit null on any setup error and then close the stream
+    }
   }
 }
