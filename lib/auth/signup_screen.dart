@@ -1,12 +1,11 @@
-// lib/auth/signup_screen.dart
-import 'package:flutter/gestures.dart'; // For TapGestureRecognizer
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import 'package:provider/provider.dart'; // For Provider.of
-import '../theme/app_theme.dart'; // For AuthUiColors
-import 'auth_header.dart'; // For the reusable AuthHeader
-import '../services/firebase_service.dart'; // For FirebaseService methods
-import 'package:firebase_auth/firebase_auth.dart'; // For FirebaseAuthException
+import 'package:provider/provider.dart';
+import '../theme/app_theme.dart';
+import '../services/firebase_service.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'auth_header.dart';
 
 class SignupScreen extends StatefulWidget {
   const SignupScreen({Key? key}) : super(key: key);
@@ -16,7 +15,6 @@ class SignupScreen extends StatefulWidget {
 }
 
 class _SignupScreenState extends State<SignupScreen> {
-  // --- State Variables and Controllers ---
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
@@ -27,15 +25,13 @@ class _SignupScreenState extends State<SignupScreen> {
   bool _isLoading = false;
   bool _acceptTerms = false;
 
-  // --- Handlers ---
   void _handleSignup() async {
     final String name = _nameController.text.trim();
     final String email = _emailController.text.trim();
     final String password = _passwordController.text.trim();
     final String confirmPassword = _confirmPasswordController.text.trim();
 
-    // Basic input validation
-    if (name.isEmpty || email.isEmpty || password.isEmpty || confirmPassword.isEmpty) { // Corrected isEmpty usage
+    if (name.isEmpty || email.isEmpty || password.isEmpty || confirmPassword.isEmpty) {
       _showAlertDialog('Error', 'Please fill in all fields');
       return;
     }
@@ -55,23 +51,18 @@ class _SignupScreenState extends State<SignupScreen> {
       return;
     }
 
-    setState(() {
-      _isLoading = true; // Show loading indicator
-    });
+    setState(() => _isLoading = true);
 
     try {
-      // Access FirebaseService from the provider tree
       final firebaseService = Provider.of<FirebaseService>(context, listen: false);
-      await firebaseService.signUpWithEmail(email, password); // Call Firebase signup
+      await firebaseService.signUpWithEmail(email, password);
 
-      if (mounted) { // Check if the widget is still in the tree before async callback
+      if (mounted) {
         _showAlertDialog('Success', 'Account created successfully! Please check your email to verify.', () {
-          // On success, navigate to the main app home screen, replacing the current route
           Navigator.of(context).pushReplacementNamed('/home');
         });
       }
     } on FirebaseAuthException catch (e) {
-      // Handle specific Firebase Authentication errors
       String errorMessage = 'An unknown error occurred.';
       if (e.code == 'weak-password') {
         errorMessage = 'The password provided is too weak.';
@@ -80,32 +71,28 @@ class _SignupScreenState extends State<SignupScreen> {
       } else if (e.code == 'invalid-email') {
         errorMessage = 'The email address is not valid.';
       } else {
-        errorMessage = e.message ?? errorMessage; // Use Firebase message if available
+        errorMessage = e.message ?? errorMessage;
       }
       _showAlertDialog('Signup Failed', errorMessage);
     } catch (e) {
-      // Catch any other unexpected errors
       _showAlertDialog('Error', 'Failed to create account: $e');
     } finally {
-      setState(() {
-        _isLoading = false; // Hide loading indicator
-      });
+      setState(() => _isLoading = false);
     }
   }
 
-  // Helper method to show an AlertDialog
   void _showAlertDialog(String title, String message, [VoidCallback? onPressed]) {
     showDialog(
       context: context,
-      builder: (BuildContext context) {
+      builder: (context) {
         return AlertDialog(
           title: Text(title),
           content: Text(message),
-          actions: <Widget>[
+          actions: [
             TextButton(
               onPressed: () {
-                Navigator.of(context).pop(); // Dismiss the dialog
-                onPressed?.call(); // Execute optional callback
+                Navigator.of(context).pop();
+                onPressed?.call();
               },
               child: const Text('OK'),
             ),
@@ -121,71 +108,44 @@ class _SignupScreenState extends State<SignupScreen> {
     _emailController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
-    super.dispose(); // Always call super.dispose()
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    // Define consistent heights for header and overlap
-        const double headerHeight = 320.0; // Increased height to prevent overflow
-    const double overlapHeight = 20.0;
-
     return Scaffold(
-      backgroundColor: AuthUiColors.white, // Using AppColors.white (or your desired scaffold background)
-      body: Stack( // Use Stack for layering widgets (header and overlapping form)
-        children: [
-          // 1. AuthHeader: The background hero section at the top
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: headerHeight, // Fixed height for the header area
-            child: AuthHeader(
-              title: 'Create Account',
-              subtitle: 'Join us to start monitoring air quality',
-              logoIcon: FontAwesomeIcons.wind,
-              onBackPress: () {
-                // Pop back to the previous screen (likely LoginScreen or LandingScreen)
-                Navigator.of(context).pop();
-              },
-            ),
-          ), // <--- COMMA IS CRUCIAL HERE
-
-          // 2. Form Container: The white rounded form that overlaps the header
-          Positioned(
-            // This positions the top of the form container.
-            // (headerHeight - overlapHeight) makes it start `overlapHeight` pixels
-            // before the header ends, creating the overlap effect.
-            top: headerHeight - overlapHeight,
-            left: 0,
-            right: 0,
-            bottom: 0, // Allows the container to expand to the bottom of the screen
-            child: Container(
-              decoration: const BoxDecoration(
-                color: AuthUiColors.white, // Form background color
-                borderRadius: BorderRadius.only(
-                  topLeft: Radius.circular(24),
-                  topRight: Radius.circular(24),
-                ),
+      resizeToAvoidBottomInset: true,
+      backgroundColor: AuthUiColors.white,
+      body: CustomScrollView(
+        slivers: [
+          SliverAppBar(
+            automaticallyImplyLeading: false,
+            pinned: false,
+            floating: false,
+            expandedHeight: 300,
+            flexibleSpace: FlexibleSpaceBar(
+              background: AuthHeader(
+                title: 'Create Account',
+                subtitle: 'Join us to start monitoring air quality',
+                logoIcon: FontAwesomeIcons.wind,
+                onBackPress: () => Navigator.of(context).pop(),
               ),
-              // Wrap content in SingleChildScrollView to prevent overflow when keyboard appears
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: SafeArea(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 32),
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch, // Make children fill horizontal space
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    const SizedBox(height: 8),
                     const Text(
                       'Sign Up',
-                      style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.bold,
-                        color: AuthUiColors.textDark, // Form title color
-                      ),
+                      style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: AuthUiColors.textDark),
                       textAlign: TextAlign.center,
                     ),
-                    const SizedBox(height: 32), // Spacing below title
-
-                    // Full Name Input
+                    const SizedBox(height: 32),
                     _buildInputField(
                       label: 'Full Name',
                       controller: _nameController,
@@ -193,8 +153,6 @@ class _SignupScreenState extends State<SignupScreen> {
                       icon: Icons.person_outline,
                       autoCapitalize: TextCapitalization.words,
                     ),
-
-                    // Email Address Input
                     _buildInputField(
                       label: 'Email Address',
                       controller: _emailController,
@@ -203,44 +161,25 @@ class _SignupScreenState extends State<SignupScreen> {
                       keyboardType: TextInputType.emailAddress,
                       autoCapitalize: TextCapitalization.none,
                     ),
-
-                    // Password Input
                     _buildPasswordField(
                       label: 'Password',
                       controller: _passwordController,
                       hintText: 'Create a password',
                       showPassword: _showPassword,
-                      onToggle: () {
-                        setState(() { // setState updates the UI
-                          _showPassword = !_showPassword;
-                        });
-                      },
+                      onToggle: () => setState(() => _showPassword = !_showPassword),
                     ),
-
-                    // Confirm Password Input
                     _buildPasswordField(
                       label: 'Confirm Password',
                       controller: _confirmPasswordController,
                       hintText: 'Confirm your password',
                       showPassword: _showConfirmPassword,
-                      onToggle: () {
-                        setState(() { // setState updates the UI
-                          _showConfirmPassword = !_showConfirmPassword;
-                        });
-                      },
+                      onToggle: () => setState(() => _showConfirmPassword = !_showConfirmPassword),
                     ),
-
-                    // Terms and Conditions Checkbox
-                    GestureDetector( // Allows tapping on the entire row to toggle checkbox
-                      onTap: () {
-                        setState(() { // setState updates the UI
-                          _acceptTerms = !_acceptTerms;
-                        });
-                      },
+                    GestureDetector(
+                      onTap: () => setState(() => _acceptTerms = !_acceptTerms),
                       child: Padding(
                         padding: const EdgeInsets.only(bottom: 32),
                         child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start, // Aligns checkbox and text at the top
                           children: [
                             Container(
                               width: 20,
@@ -259,20 +198,16 @@ class _SignupScreenState extends State<SignupScreen> {
                                   : null,
                             ),
                             const SizedBox(width: 12),
-                            Expanded( // Ensures text wraps if it's too long
-                              child: RichText( // Used for mixed styling (links within text)
+                            Expanded(
+                              child: RichText(
                                 text: TextSpan(
                                   text: 'I agree to the ',
-                                  style: const TextStyle(
-                                    fontSize: 14,
-                                    color: AuthUiColors.textGrey, // Link text grey
-                                    height: 1.4,
-                                  ),
+                                  style: const TextStyle(fontSize: 14, color: AuthUiColors.textGrey, height: 1.4),
                                   children: [
                                     TextSpan(
                                       text: 'Terms of Service',
                                       style: const TextStyle(
-                                        color: AuthUiColors.primaryGreen, // Link color
+                                        color: AuthUiColors.primaryGreen,
                                         fontWeight: FontWeight.w600,
                                       ),
                                       recognizer: TapGestureRecognizer()..onTap = () {
@@ -283,7 +218,7 @@ class _SignupScreenState extends State<SignupScreen> {
                                     TextSpan(
                                       text: 'Privacy Policy',
                                       style: const TextStyle(
-                                        color: AuthUiColors.primaryGreen, // Link color
+                                        color: AuthUiColors.primaryGreen,
                                         fontWeight: FontWeight.w600,
                                       ),
                                       recognizer: TapGestureRecognizer()..onTap = () {
@@ -298,57 +233,34 @@ class _SignupScreenState extends State<SignupScreen> {
                         ),
                       ),
                     ),
-
-                    // Create Account Button
                     ElevatedButton(
-                      onPressed: _isLoading ? null : _handleSignup, // Disable if loading
+                      onPressed: _isLoading ? null : _handleSignup,
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: AuthUiColors.primaryGreen, // Button background
-                        foregroundColor: AuthUiColors.white, // Button text color
+                        backgroundColor: AuthUiColors.primaryGreen,
+                        foregroundColor: AuthUiColors.white,
                         padding: const EdgeInsets.symmetric(vertical: 16),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         elevation: 2,
                         shadowColor: Colors.black.withOpacity(0.1),
                       ),
                       child: Text(
                         _isLoading ? 'Creating Account...' : 'Create Account',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                       ),
                     ),
                     const SizedBox(height: 24),
-
-                    // Removed Divider (OR) and Google Button as requested
-                    // _buildDivider(), // This line is now gone from here
-                    // const SizedBox(height: 24), // This line is now gone from here
-                    // OutlinedButton(...) // This button is now gone from here
-                    // const SizedBox(height: 32), // This line is now gone from here
-
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         const Text(
                           "Already have an account? ",
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: AuthUiColors.textGrey, // Prompt text color
-                          ),
+                          style: TextStyle(fontSize: 14, color: AuthUiColors.textGrey),
                         ),
                         GestureDetector(
-                          onTap: () {
-                            Navigator.of(context).pushReplacementNamed('/login'); // Navigate to login, replacing current route
-                          },
+                          onTap: () => Navigator.of(context).pushReplacementNamed('/login'),
                           child: const Text(
-                            'Sign in here', // Link text color
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: AuthUiColors.primaryGreen,
-                              fontWeight: FontWeight.w600,
-                            ),
+                            'Sign in here',
+                            style: TextStyle(fontSize: 14, color: AuthUiColors.primaryGreen, fontWeight: FontWeight.w600),
                           ),
                         ),
                       ],
@@ -357,15 +269,13 @@ class _SignupScreenState extends State<SignupScreen> {
                   ],
                 ),
               ),
-            ), // <--- This closes the second Positioned widget
-          ), // <--- This closes the children list of Stack
-        ], // <--- This closes the Stack widget
-      ), // <--- This closes the Scaffold widget
-    ); // <--- This is the final closing parenthesis for the build method's return statement.
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
-  // --- Helper Methods for Input Fields (Custom styled to match RN design) ---
-  // These methods are now correctly placed INSIDE the _SignupScreenState class.
   Widget _buildInputField({
     required String label,
     required TextEditingController controller,
@@ -379,41 +289,31 @@ class _SignupScreenState extends State<SignupScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: AuthUiColors.textDark, // Label text color
-            ),
-          ),
+          Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AuthUiColors.textDark)),
           const SizedBox(height: 8),
           Container(
             decoration: BoxDecoration(
-              color: AuthUiColors.backgroundLightGrey, // Input field background color
+              color: AuthUiColors.backgroundLightGrey,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AuthUiColors.borderGrey, width: 1), // Input field border color
+              border: Border.all(color: AuthUiColors.borderGrey, width: 1),
             ),
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
               children: [
-                Icon(icon, size: 20, color: AuthUiColors.textGrey), // Icon color
+                Icon(icon, size: 20, color: AuthUiColors.textGrey),
                 const SizedBox(width: 12),
                 Expanded(
                   child: TextField(
                     controller: controller,
                     keyboardType: keyboardType,
                     textCapitalization: autoCapitalize,
-                    decoration: InputDecoration(
-                      hintText: hintText,
-                      hintStyle: const TextStyle(color: AuthUiColors.textGrey), // Hint text color
-                      border: InputBorder.none, // Remove default TextField border
-                      contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                    decoration: const InputDecoration(
+                      hintText: '',
+                      hintStyle: TextStyle(color: AuthUiColors.textGrey),
+                      border: InputBorder.none,
+                      contentPadding: EdgeInsets.symmetric(vertical: 12),
                     ),
-                    style: const TextStyle(
-                      color: AuthUiColors.textDark, // User-typed text color (dark for visibility)
-                      fontSize: 16,
-                    ),
+                    style: const TextStyle(color: AuthUiColors.textDark, fontSize: 16),
                   ),
                 ),
               ],
@@ -436,25 +336,18 @@ class _SignupScreenState extends State<SignupScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: AuthUiColors.textDark, // Label text color
-            ),
-          ),
+          Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AuthUiColors.textDark)),
           const SizedBox(height: 8),
           Container(
             decoration: BoxDecoration(
-              color: AuthUiColors.backgroundLightGrey, // Input field background color
+              color: AuthUiColors.backgroundLightGrey,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AuthUiColors.borderGrey, width: 1), // Input field border color
+              border: Border.all(color: AuthUiColors.borderGrey, width: 1),
             ),
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
               children: [
-                const Icon(Icons.lock_outline, size: 20, color: AuthUiColors.textGrey), // Icon color
+                const Icon(Icons.lock_outline, size: 20, color: AuthUiColors.textGrey),
                 const SizedBox(width: 12),
                 Expanded(
                   child: TextField(
@@ -462,14 +355,11 @@ class _SignupScreenState extends State<SignupScreen> {
                     obscureText: !showPassword,
                     decoration: InputDecoration(
                       hintText: hintText,
-                      hintStyle: const TextStyle(color: AuthUiColors.textGrey), // Hint text color
-                      border: InputBorder.none, // Remove default TextField border
+                      hintStyle: const TextStyle(color: AuthUiColors.textGrey),
+                      border: InputBorder.none,
                       contentPadding: const EdgeInsets.symmetric(vertical: 12),
                     ),
-                    style: const TextStyle(
-                      color: AuthUiColors.textDark, // User-typed text color (dark for visibility)
-                      fontSize: 16,
-                    ),
+                    style: const TextStyle(color: AuthUiColors.textDark, fontSize: 16),
                   ),
                 ),
                 GestureDetector(
@@ -479,7 +369,7 @@ class _SignupScreenState extends State<SignupScreen> {
                     child: Icon(
                       showPassword ? Icons.visibility_off : Icons.visibility,
                       size: 20,
-                      color: AuthUiColors.textGrey, // Suffix icon color
+                      color: AuthUiColors.textGrey,
                     ),
                   ),
                 ),
@@ -488,36 +378,6 @@ class _SignupScreenState extends State<SignupScreen> {
           ),
         ],
       ),
-    );
-  }
-
-  // Helper method for the divider (can remain, but its call site is removed)
-  Widget _buildDivider() {
-    return const Row(
-      children: [
-        Expanded(
-          child: Divider(
-            height: 1,
-            color: AuthUiColors.borderGrey,
-          ),
-        ),
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: 16),
-          child: Text(
-            'or',
-            style: TextStyle(
-              fontSize: 14,
-              color: AuthUiColors.textGrey,
-            ),
-          ),
-        ),
-        Expanded(
-          child: Divider(
-            height: 1,
-            color: AuthUiColors.borderGrey,
-          ),
-        ),
-      ],
     );
   }
 }
