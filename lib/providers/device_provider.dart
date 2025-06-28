@@ -1,4 +1,4 @@
-import 'dart:async'; // NEW: For StreamSubscription
+import 'dart:async'; // For StreamSubscription
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:provider/provider.dart'; // Used for Future.microtask's context.read if needed
@@ -34,8 +34,6 @@ class DeviceProvider with ChangeNotifier {
   String? get selectedActiveDeviceId => _selectedActiveDeviceId;
 
   // Public getters for UI to access provider's state
-  // FIX: These were the source of "getter not found" errors in consuming widgets
-  // because the private fields were being accessed directly.
   Device? get connectedDevice { // Returns a Device model representing the BLE connection
     if (_connectedBleDevice == null) return null;
     // Map the connected BluetoothDevice to your Device model
@@ -218,7 +216,13 @@ class DeviceProvider with ChangeNotifier {
 
   // --- New Provisioning Method ---
   // This orchestrates the BLE provisioning (writing Wi-Fi & Device ID to MCU)
-  Future<bool> provisionNewDevice(BluetoothDevice bleDevice, String wifiSsid, String wifiPass) async {
+  Future<bool> provisionNewDevice(
+    BluetoothDevice bleDevice,
+    String wifiSsid,
+    String wifiPass,
+    String firebaseHost, // NEW
+    String firebaseApiKey, // NEW
+  ) async {
     if (_isProvisioning) return false;
 
     _isProvisioning = true;
@@ -229,7 +233,6 @@ class DeviceProvider with ChangeNotifier {
 
     try {
       // 1. Connect to the BLE device for provisioning
-      // Use connectToDevice from ESP32Service which takes a BluetoothDevice
       bool connected = await _esp32Service.connectToDevice(bleDevice);
       if (!connected) {
         _provisioningStatus = 'Failed to connect to BLE device.';
@@ -249,7 +252,20 @@ class DeviceProvider with ChangeNotifier {
         // Don't return here immediately, try to disconnect always in finally
       }
 
-      // 3. Generate and write unique Device ID
+      // 3. Write Firebase credentials
+      bool firebaseCredentialsWritten = await _esp32Service.writeFirebaseCredentials(
+        firebaseHost: firebaseHost,
+        firebaseApiKey: firebaseApiKey,
+      );
+      if (!firebaseCredentialsWritten) {
+        _provisioningStatus = 'Failed to write Firebase credentials.';
+        _error = 'Failed to write Firebase credentials to device.';
+        debugPrint('DeviceProvider: $_error');
+        // Don't return here immediately, try to disconnect always in finally
+      }
+
+
+      // 4. Generate and write unique Device ID
       String newDeviceId = const Uuid().v4(); // Generate a UUID
       bool deviceIdWritten = await _esp32Service.writeDeviceId(newDeviceId);
       if (!deviceIdWritten) {
@@ -259,14 +275,14 @@ class DeviceProvider with ChangeNotifier {
         // Don't return here immediately, try to disconnect always in finally
       }
 
-      // If either write failed, return false.
-      if (!wifiWritten || !deviceIdWritten) {
+      // If any of the writes failed, indicate failure
+      if (!wifiWritten || !firebaseCredentialsWritten || !deviceIdWritten) {
           // Disconnect is handled in finally
           return false;
       }
 
-      // 4. Save device association in Firebase Firestore under current user's profile
-      _provisioningStatus = 'Saving device to your account...';
+      // 5. Save device association in Firebase Firestore under current user's profile
+      _provisioningStatus = 'Device provisioned. Saving to your account...';
       notifyListeners();
       String? userId = _auth.currentUser?.uid;
       if (userId == null) {
@@ -303,9 +319,9 @@ class DeviceProvider with ChangeNotifier {
     if (deviceId == null || !_userDevices.containsKey(deviceId)) {
       _selectedActiveDeviceId = null;
       debugPrint("DeviceProvider: Setting active device to null or ID not found.");
-      // Inform AirQualityProvider
-      // Future.microtask(() => Provider.of<AirQualityProvider>(context, listen: false).setActiveDevice(null));
       notifyListeners();
+      // Inform AirQualityProvider (conceptual hook)
+      // Future.microtask(() => Provider.of<AirQualityProvider>(context, listen: false).setActiveDevice(null));
       return;
     }
     
@@ -313,9 +329,7 @@ class DeviceProvider with ChangeNotifier {
     notifyListeners();
     debugPrint('DeviceProvider: Active device explicitly set to: $deviceId');
     // Important: Inform AirQualityProvider about the active device.
-    // This part requires context or a specific Provider setup (e.g., ProxyProvider).
-    // The most robust way is to pass a callback in main.dart or let AirQualityProvider
-    // listen to DeviceProvider directly via ProxyProvider.
+    // This needs to be explicitly called from a widget or through a ProxyProvider chain.
     // For now, this is a conceptual hook, but it's where the connection
     // between DeviceProvider's selection and AirQualityProvider's data fetching happens.
   }

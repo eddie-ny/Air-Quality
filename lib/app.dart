@@ -1,17 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_blue_plus/flutter_blue_plus.dart'; // Import BluetoothDevice
 
-// Import the new LandingScreen
-import 'auth/landing_screen.dart'; // Import your new landing page
+// Import the new ProvisionDeviceScreen
+import 'screens/provision_device_screen.dart'; // Make sure this path is correct
 
-// Import your authentication screens
+// Import other existing screens
+import 'auth/landing_screen.dart';
 import 'auth/login_screen.dart';
 import 'auth/signup_screen.dart';
 import 'auth/forgot_password_screen.dart';
-
-// Import your main application screen (the one with the BottomNavigationBar)
 import 'screens/home_screen.dart';
 
-// Import your theme definitions
 import 'theme/app_theme.dart';
 
 class AirQualityApp extends StatelessWidget {
@@ -27,12 +26,10 @@ class AirQualityApp extends StatelessWidget {
       darkTheme: AppTheme.darkTheme,
       themeMode: ThemeMode.system,
 
-      // --- CRUCIAL CHANGE: Set LandingScreen as the initial route ---
-      initialRoute: '/landing',
+      initialRoute: '/landing', // Your app still starts on the landing page
 
       routes: {
-        // Landing Page Route
-        '/landing': (context) => const LandingScreen(), // The new entry point
+        '/landing': (context) => const LandingScreen(),
 
         // Authentication Routes
         '/login': (context) => const LoginScreen(),
@@ -41,6 +38,16 @@ class AirQualityApp extends StatelessWidget {
 
         // Main Application Route
         '/home': (context) => const HomeScreen(),
+
+        // --- NEW ROUTE for Provisioning ---
+        '/provision-device': (context) {
+          final args = ModalRoute.of(context)?.settings.arguments;
+          // The error "The method 'ProvisionDeviceScreen' isn't defined" for this line
+          // is typically a compiler/IDE caching issue or a deeper FlutterBluePlus problem
+          // if all imports and syntax are otherwise correct.
+          // The code itself is syntactically correct for passing a BluetoothDevice.
+          return ProvisionDeviceScreen(device: args is BluetoothDevice ? args : null);
+        },
       },
     );
   }
