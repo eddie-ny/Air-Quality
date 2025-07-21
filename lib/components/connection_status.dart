@@ -10,7 +10,7 @@ class ConnectionStatusWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     return Consumer<DeviceProvider>(
       builder: (context, provider, child) {
-        final device = provider.connectedDevice; // Access getter (now correctly defined)
+        final device = provider.connectedDevice; // FIX: Access public getter 'connectedDevice'
         Color color;
         String statusText;
 
@@ -20,7 +20,7 @@ class ConnectionStatusWidget extends StatelessWidget {
         } else if (device != null && device.connectionStatus == ConnectionStatus.connecting) {
           color = Colors.orange;
           statusText = 'Connecting to ${device.name}...';
-        } else if (device != null && device.connectionStatus == ConnectionStatus.disconnected) { // Explicitly check disconnected
+        } else if (device != null && device.connectionStatus == ConnectionStatus.disconnected) {
           color = Colors.grey;
           statusText = 'Disconnected from ${device.name}';
         } else if (device != null && device.connectionStatus == ConnectionStatus.error) {
@@ -39,7 +39,7 @@ class ConnectionStatusWidget extends StatelessWidget {
             padding: const EdgeInsets.all(12.0),
             child: Row(
               children: [
-                _getStatusIcon(device?.connectionStatus),
+                _getStatusIcon(device?.connectionStatus), // Still correct, passes nullable status
                 const SizedBox(width: 8),
                 Expanded(
                   child: Column(
@@ -62,8 +62,7 @@ class ConnectionStatusWidget extends StatelessWidget {
                 if (device == null || device.connectionStatus != ConnectionStatus.connected) // Offer connect if not connected
                   TextButton(
                     onPressed: () {
-                      // Navigate to the Device screen to allow user to connect
-                      Navigator.pushNamed(context, '/devices');
+                      Navigator.pushNamed(context, '/devices'); // Navigate to the Device screen
                     },
                     child: const Text('Connect'),
                   ),
@@ -75,6 +74,7 @@ class ConnectionStatusWidget extends StatelessWidget {
     );
   }
   
+  // Helper methods for status display (remain unchanged, as they handle nullable input)
   Widget _getStatusIcon(ConnectionStatus? status) {
     IconData iconData;
     Color iconColor;

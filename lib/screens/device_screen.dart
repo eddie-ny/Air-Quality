@@ -3,7 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/device_provider.dart';
 import '../components/device_card.dart'; // Make sure DeviceCard is compatible with the Device model
 import '../models/device.dart'; // Import your Device model
-import 'package:flutter_blue_plus/flutter_blue_plus.dart'; // Needed for BluetoothDevice in Provisioning
+// Needed for BluetoothDevice in Provisioning (arguments)
 
 class DeviceScreen extends StatefulWidget {
   const DeviceScreen({Key? key}) : super(key: key);
@@ -16,7 +16,6 @@ class _DeviceScreenState extends State<DeviceScreen> {
   @override
   void initState() {
     super.initState();
-    // Start scanning for devices when the screen loads
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Provider.of<DeviceProvider>(context, listen: false).scanForDevices();
     });
@@ -30,7 +29,7 @@ class _DeviceScreenState extends State<DeviceScreen> {
       ),
       body: Consumer<DeviceProvider>(
         builder: (context, provider, child) {
-          if (provider.isScanning) { // Access getter
+          if (provider.isScanning) {
             return const Center(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -57,15 +56,18 @@ class _DeviceScreenState extends State<DeviceScreen> {
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                       const SizedBox(height: 8),
-                      if (provider.connectedDevice != null) // Access getter
+                      if (provider.connectedDevice != null)
                         DeviceCard(
-                          device: provider.connectedDevice!, // Access getter
+                          device: provider.connectedDevice!, // This is already a Device model from getter
                           isConnected: true, // This is the currently connected BLE device
                           isSelectedActive: provider.selectedActiveDeviceId == provider.connectedDevice!.id,
-                          onConnect: (_) { /* Already connected */ },
+                          onConnect: (dev) { /* Already connected BLE here, this acts as 'set active' if re-tapped */ 
+                             provider.setSelectedActiveDevice(dev.id); // Set active if tapped
+                          },
                           onDisconnect: (dev) async {
                             await provider.disconnectFromDevice();
                           },
+                          showProvisionButton: false, // Already provisioned and connected
                         )
                       else
                         Card(
@@ -75,7 +77,7 @@ class _DeviceScreenState extends State<DeviceScreen> {
                             child: Column(
                               children: [
                                 const Icon(
-                                  Icons.bluetooth_disabled, // Icon for no BLE connection
+                                  Icons.bluetooth_disabled,
                                   size: 48,
                                   color: Colors.grey,
                                 ),
@@ -114,7 +116,6 @@ class _DeviceScreenState extends State<DeviceScreen> {
                           ),
                           ElevatedButton.icon( // Button to add new device
                             onPressed: () {
-                              // Navigate to the ProvisionDeviceScreen
                               Navigator.of(context).pushNamed('/provision-device');
                             },
                             icon: const Icon(Icons.add),
@@ -155,31 +156,21 @@ class _DeviceScreenState extends State<DeviceScreen> {
                         )
                       else
                         ...provider.userDevices.values.map((linkedDevice) {
-                          // Display each linked device. Allow selection to make it active.
                           return Padding(
                             padding: const EdgeInsets.symmetric(vertical: 4.0),
                             child: DeviceCard(
-                              device: linkedDevice, // Linked device from Firebase
-                              // Check if this linked device is the one currently selected for data monitoring
-                              isSelectedActive: provider.selectedActiveDeviceId == linkedDevice.id,
-                              // Check if this linked device's MAC address matches the currently BLE connected device
+                              device: linkedDevice, // Linked device is already a Device model
                               isConnected: provider.connectedDevice?.macAddress == linkedDevice.macAddress,
+                              isSelectedActive: provider.selectedActiveDeviceId == linkedDevice.id,
                               onConnect: (dev) {
-                                // Set this device as the active one for data display
                                 provider.setSelectedActiveDevice(dev.id);
-                                // You might also attempt a direct BLE connection for live data here
-                                // (Note: connectToDevice also sets _connectedDevice internal to ESP32Service)
-                                provider.connectToDevice(dev);
+                                provider.connectToDevice(dev); // Attempt BLE connection for live status
                               },
                               onDisconnect: (dev) async {
-                                // If disconnecting active device, might clear selected active
                                 if (provider.connectedDevice?.id == dev.id) {
                                   await provider.disconnectFromDevice();
                                 }
-                                // No "disconnect" from userDevices list directly, as it's a linked device.
-                                // If you want to unlink, you'd add a "remove device" option.
                               },
-                              // showProvisionButton is false for linked devices, as they are already provisioned.
                               showProvisionButton: false,
                             ),
                           );
@@ -189,7 +180,7 @@ class _DeviceScreenState extends State<DeviceScreen> {
                 ),
               ),
               
-              // --- Section: Available BLE Devices (for Provisioning/Direct Connect) ---
+              // --- Section: Available BLE Devices (for New Setup - Provisioning) ---
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.all(16.0),
@@ -200,13 +191,13 @@ class _DeviceScreenState extends State<DeviceScreen> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Text(
-                            'Available BLE Devices (for New Setup)', // Clarify purpose
+                            'Available BLE Devices',
                             style: Theme.of(context).textTheme.titleLarge,
                           ),
                           TextButton.icon(
                             onPressed: () => provider.scanForDevices(),
                             icon: const Icon(Icons.refresh),
-                            label: Text(provider.isScanning ? 'Scanning...' : 'Scan'), // Access getter
+                            label: Text(provider.isScanning ? 'Scanning...' : 'Scan'),
                           ),
                         ],
                       ),
@@ -216,7 +207,7 @@ class _DeviceScreenState extends State<DeviceScreen> {
               ),
               
               // Available BLE devices list
-              if (provider.availableDevices.isEmpty) // Access getter
+              if (provider.availableDevices.isEmpty)
                 const SliverToBoxAdapter(
                   child: Padding(
                     padding: EdgeInsets.all(16.0),
@@ -229,8 +220,7 @@ class _DeviceScreenState extends State<DeviceScreen> {
                 SliverList(
                   delegate: SliverChildBuilderDelegate(
                     (context, index) {
-                      final btDevice = provider.availableDevices[index]; // Access getter
-                      // Check if this BLE device is already in the user's linked devices
+                      final btDevice = provider.availableDevices[index];
                       final isLinked = provider.userDevices.values.any((d) => d.macAddress == btDevice.remoteId.str);
                       
                       return Padding(
@@ -239,35 +229,29 @@ class _DeviceScreenState extends State<DeviceScreen> {
                           vertical: 4.0,
                         ),
                         child: DeviceCard(
-                          // Create a temporary Device model from BluetoothDevice for DeviceCard display
+                          // FIX: Manually construct Device object from BluetoothDevice
                           device: Device( 
-                            id: btDevice.remoteId.str, // BLE MAC address as ID
+                            id: btDevice.remoteId.str,
                             name: btDevice.platformName.isNotEmpty ? btDevice.platformName : 'Unknown BLE Device',
                             macAddress: btDevice.remoteId.str,
-                            type: DeviceType.esp32, // Assuming scanned are ESP32
-                            connectionStatus: ConnectionStatus.disconnected, // Scan result is disconnected
+                            type: DeviceType.esp32,
+                            connectionStatus: ConnectionStatus.disconnected,
                           ),
-                          // Highlight if this BLE device is currently connected
-                          isConnected: provider.connectedDevice?.macAddress == btDevice.remoteId.str, // Access getter
-                          // This is a BLE device found by scan. It's either already linked or needs provisioning.
+                          isConnected: provider.connectedDevice?.macAddress == btDevice.remoteId.str,
                           isSelectedActive: isLinked && provider.selectedActiveDeviceId == btDevice.remoteId.str,
                           onConnect: (dev) {
                             if (isLinked) {
-                              // If already linked, just set as active (and try BLE connect for live data)
                               provider.setSelectedActiveDevice(dev.id);
                               provider.connectToDevice(dev);
                             } else {
-                              // Not linked, navigate to provisioning screen with the BluetoothDevice object
                               Navigator.of(context).pushNamed('/provision-device', arguments: btDevice);
                             }
                           },
                           onDisconnect: (dev) async {
-                            // If this scanned device is the currently connected BLE device, disconnect it
-                            if (provider.connectedDevice?.id == dev.id) { // Access getter
+                            if (provider.connectedDevice?.id == dev.id) {
                               await provider.disconnectFromDevice();
                             }
                           },
-                          // Show Provision button only if not linked
                           showProvisionButton: !isLinked,
                           onProvision: () {
                             Navigator.of(context).pushNamed('/provision-device', arguments: btDevice);
@@ -275,12 +259,11 @@ class _DeviceScreenState extends State<DeviceScreen> {
                         ),
                       );
                     },
-                    childCount: provider.availableDevices.length, // Access getter
+                    childCount: provider.availableDevices.length,
                   ),
                 ),
               
-              // Error message if any
-              if (provider.error.isNotEmpty) // Access getter
+              if (provider.error.isNotEmpty)
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.all(16.0),
@@ -296,7 +279,7 @@ class _DeviceScreenState extends State<DeviceScreen> {
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              provider.error, // Access getter
+                              provider.error,
                               style: TextStyle(
                                 color: Theme.of(context).colorScheme.error,
                               ),
@@ -309,7 +292,6 @@ class _DeviceScreenState extends State<DeviceScreen> {
                   ),
                 ),
               
-              // Bottom padding
               const SliverToBoxAdapter(
                 child: SizedBox(height: 100),
               ),

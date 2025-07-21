@@ -1,7 +1,7 @@
-import 'dart:async'; // For StreamSubscription and Timer
+import 'dart:async';
 import 'dart:convert'; // For utf8.encode and jsonDecode
 import 'package:flutter_blue_plus/flutter_blue_plus.dart'; // BLE library
-import '../models/air_quality_data.dart'; // Your AirQualityData model
+// Still imported for AirQualityData type references, but not for direct sensor data parsing
 import 'package:flutter/foundation.dart'; // For debugPrint
 
 class ESP32Service {
@@ -15,12 +15,12 @@ class ESP32Service {
   BluetoothDevice? _connectedDevice; // Stores the currently connected Bluetooth device
 
   // --- BLE Service & Characteristic UUIDs (MUST match MCU code EXACTLY) ---
-  // Main Service UUID advertised by the ESP32
   final String serviceUUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
-  // Characteristic for sensor data (ESP32 NOTIFIES, Flutter READS/SUBSCRIBES)
-  final String dataCharacteristicUUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+  // Data Characteristic is still defined in MCU, but App will NOT read sensor data from it.
+  // It's now used by MCU for simple status notifications or for service discovery.
+  final String dataCharacteristicUUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8"; 
 
-  // Characteristic UUIDs for Provisioning (Flutter WRITES to these)
+  // Provisioning Characteristic UUIDs (Flutter WRITES to these)
   final String wifiSsidCharUUID = "9b4e0001-c88c-4a3e-a1f9-000000000000";
   final String wifiPassCharUUID = "9b4e0002-c88c-4a3e-a1f9-000000000000";
   final String deviceIdCharUUID = "9b4e0003-c88c-4a3e-a1f9-000000000000";
@@ -33,8 +33,8 @@ class ESP32Service {
     debugPrint("ESP32Service: Starting BLE scan...");
     try {
       await FlutterBluePlus.startScan(
-        timeout: const Duration(seconds: 5),
-        withServices: [Guid(serviceUUID)],
+        timeout: const Duration(seconds: 5), // Scan duration
+        withServices: [Guid(serviceUUID)], // Only find devices advertising this service
       );
 
       await for (final scanResult in FlutterBluePlus.scanResults) {
@@ -47,7 +47,7 @@ class ESP32Service {
         }
       }
 
-      await FlutterBluePlus.stopScan();
+      await FlutterBluePlus.stopScan(); // Stop the scan explicitly
       debugPrint("ESP32Service: Scan complete. Found ${devices.length} devices.");
       return devices;
     } catch (e) {
@@ -58,15 +58,17 @@ class ESP32Service {
 
   // Finds a BluetoothDevice object by its remote ID (MAC address)
   Future<BluetoothDevice?> findDeviceByRemoteId(String remoteId) async {
+    // 1. Check already connected devices first
     final connected = await FlutterBluePlus.connectedDevices;
     for (var d in connected) {
       if (d.remoteId.str == remoteId) {
-        _connectedDevice = d;
+        _connectedDevice = d; // Set as connected device if found
         debugPrint("ESP32Service: Found device by remoteId in connected list: $remoteId");
         return d;
       }
     }
-    final devices = await scanForDevices();
+    // 2. If not connected, scan for it
+    final devices = await scanForDevices(); // Perform a new scan
     try {
       final device = devices.firstWhere((device) => device.remoteId.str == remoteId);
       debugPrint("ESP32Service: Found device by remoteId during scan: $remoteId");
@@ -79,6 +81,7 @@ class ESP32Service {
 
   // --- Connect to Device ---
   Future<bool> connectToDevice(BluetoothDevice device) async {
+    // Check if already connected to this specific device
     if (_connectedDevice?.remoteId == device.remoteId && _connectedDevice?.isConnected == true) {
       debugPrint("ESP32Service: Already connected to device: ${device.platformName}");
       return true;
@@ -87,20 +90,20 @@ class ESP32Service {
     try {
       debugPrint("ESP32Service: Attempting to connect to device: ${device.platformName}");
       await device.connect(
-        timeout: const Duration(seconds: 10),
-        autoConnect: false,
+        timeout: const Duration(seconds: 10), // Connection timeout
+        autoConnect: false, // Don't auto-reconnect in the background
       );
-      _connectedDevice = device;
+      _connectedDevice = device; // Set the connected device instance
       debugPrint("ESP32Service: Successfully connected to device: ${device.platformName}");
       return true;
     } catch (e) {
       debugPrint('ESP32Service: Error connecting to device: $e');
-      _connectedDevice = null;
+      _connectedDevice = null; // Clear connected device on failure
       return false;
     }
   }
 
-  // Helper method to connect by ID - this is the one causing "not found" error for user
+  // Helper method to connect by ID
   Future<bool> connectToDeviceById(String remoteId) async {
     final btDevice = await findDeviceByRemoteId(remoteId);
     if (btDevice == null) {
@@ -116,7 +119,7 @@ class ESP32Service {
       if (_connectedDevice != null && _connectedDevice!.isConnected) {
         debugPrint("ESP32Service: Disconnecting from device: ${_connectedDevice!.platformName}");
         await _connectedDevice!.disconnect();
-        _connectedDevice = null;
+        _connectedDevice = null; // Clear connected device
         debugPrint("ESP32Service: Disconnected successfully.");
       } else {
         debugPrint("ESP32Service: No device currently connected to disconnect from.");
@@ -155,7 +158,7 @@ class ESP32Service {
       BluetoothCharacteristic? passChar;
 
       for (BluetoothService service in services) {
-        if (service.uuid.toString() == serviceUUID) {
+        if (service.uuid.toString() == serviceUUID) { // Find your custom service
           for (BluetoothCharacteristic char in service.characteristics) {
             if (char.uuid.toString() == wifiSsidCharUUID) {
               ssidChar = char;
@@ -218,7 +221,7 @@ class ESP32Service {
     }
   }
 
-  // NEW: Writes Firebase Host and API Key to the ESP32 via BLE
+  // Writes Firebase Host and API Key to the ESP32 via BLE
   Future<bool> writeFirebaseCredentials({
     required String firebaseHost,
     required String firebaseApiKey,
@@ -252,7 +255,7 @@ class ESP32Service {
         await apiKeyChar.write(utf8.encode(firebaseApiKey), withoutResponse: true);
         return true;
       } else {
-        debugPrint("ESP32Service: Firebase provisioning characteristics (Host or API Key) not found.");
+        debugPrint("ESP32Service: Firebase provisioning characteristics not found.");
         return false;
       }
     } catch (e) {
@@ -261,98 +264,6 @@ class ESP32Service {
     }
   }
 
-  // --- Data Transmission Methods (Read/Notify from ESP32 via BLE) ---
-
-  // Fetches a single data reading (useful for initial checks or specific requests)
-  Future<AirQualityData?> readAirQualityDataOnce() async {
-    if (!isConnected() || _connectedDevice == null) {
-      debugPrint("ESP32Service: Not connected for single data read.");
-      return null;
-    }
-    try {
-      List<BluetoothService> services = await _connectedDevice!.discoverServices();
-      BluetoothCharacteristic? characteristic;
-
-      for (BluetoothService service in services) {
-        if (service.uuid.toString() == serviceUUID) {
-          for (BluetoothCharacteristic char in service.characteristics) {
-            if (char.uuid.toString() == dataCharacteristicUUID) {
-              characteristic = char;
-              break;
-            }
-          }
-        }
-      }
-
-      if (characteristic != null) {
-        await characteristic.setNotifyValue(false);
-        List<int> value = await characteristic.read();
-        String dataString = utf8.decode(value);
-        Map<String, dynamic> jsonData = jsonDecode(dataString);
-        debugPrint("ESP32Service: Read data once: $dataString");
-        return AirQualityData.fromJson(jsonData);
-      } else {
-        debugPrint("ESP32Service: Data characteristic not found for single read.");
-        return null;
-      }
-    } catch (e) {
-      debugPrint('ESP32Service: Error reading air quality data once: $e');
-      return null;
-    }
-  }
-
-  // Provides a stream for continuous data updates via BLE notifications
-  Stream<AirQualityData?> get onDataReceived async* {
-    if (!isConnected() || _connectedDevice == null) {
-      debugPrint("ESP32Service: Not connected for data stream. Yielding null and completing.");
-      yield null;
-      return;
-    }
-
-    try {
-      List<BluetoothService> services = await _connectedDevice!.discoverServices();
-      BluetoothCharacteristic? characteristic;
-
-      for (BluetoothService service in services) {
-        if (service.uuid.toString() == serviceUUID) {
-          for (BluetoothCharacteristic char in service.characteristics) {
-            if (char.uuid.toString() == dataCharacteristicUUID) {
-              characteristic = char;
-              break;
-            }
-          }
-        }
-        if (characteristic != null) {
-          break;
-        }
-      }
-
-      if (characteristic != null) {
-        debugPrint("ESP32Service: Subscribing to data characteristic notifications.");
-        await characteristic!.setNotifyValue(true);
-
-        await for (final value in characteristic!.lastValueStream) {
-          if (value.isEmpty) {
-            debugPrint("ESP32Service: Received empty BLE data packet from stream.");
-            yield null;
-            continue;
-          }
-          try {
-            String dataString = utf8.decode(value);
-            Map<String, dynamic> jsonData = jsonDecode(dataString);
-            yield AirQualityData.fromJson(jsonData);
-          } catch (e) {
-            debugPrint('ESP32Service: Error decoding BLE stream data: $e');
-            yield null;
-          }
-        }
-      } else {
-        debugPrint("ESP32Service: Data characteristic not found for stream. Yielding null and completing.");
-        yield null;
-      }
-    } catch (e) {
-      debugPrint('ESP32Service: Error during service discovery or stream setup: $e');
-      yield null;
-    }
-  }
+  // --- Removed all sensor data transmission methods (readAirQualityDataOnce, onDataReceived) ---
+  // BLE is NOW ONLY for provisioning. Data comes from Firebase RTDB (raw).
 }

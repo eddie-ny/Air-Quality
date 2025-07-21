@@ -3,9 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 import '../theme/app_theme.dart';
+import 'auth_header.dart';
 import '../services/firebase_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'auth_header.dart';
 
 class SignupScreen extends StatefulWidget {
   const SignupScreen({Key? key}) : super(key: key);
@@ -51,7 +51,9 @@ class _SignupScreenState extends State<SignupScreen> {
       return;
     }
 
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+    });
 
     try {
       final firebaseService = Provider.of<FirebaseService>(context, listen: false);
@@ -59,7 +61,8 @@ class _SignupScreenState extends State<SignupScreen> {
 
       if (mounted) {
         _showAlertDialog('Success', 'Account created successfully! Please check your email to verify.', () {
-          Navigator.of(context).pushReplacementNamed('/home');
+          // FIX: Clear entire navigation stack and go to home
+          Navigator.of(context).pushNamedAndRemoveUntil('/home', (route) => false);
         });
       }
     } on FirebaseAuthException catch (e) {
@@ -77,18 +80,20 @@ class _SignupScreenState extends State<SignupScreen> {
     } catch (e) {
       _showAlertDialog('Error', 'Failed to create account: $e');
     } finally {
-      setState(() => _isLoading = false);
+      setState(() {
+        _isLoading = false;
+      });
     }
   }
 
   void _showAlertDialog(String title, String message, [VoidCallback? onPressed]) {
     showDialog(
       context: context,
-      builder: (context) {
+      builder: (BuildContext context) {
         return AlertDialog(
           title: Text(title),
           content: Text(message),
-          actions: [
+          actions: <Widget>[
             TextButton(
               onPressed: () {
                 Navigator.of(context).pop();
@@ -113,36 +118,52 @@ class _SignupScreenState extends State<SignupScreen> {
 
   @override
   Widget build(BuildContext context) {
+    const double headerHeight = 320.0;
+    const double overlapHeight = 20.0;
+
     return Scaffold(
-      resizeToAvoidBottomInset: true,
       backgroundColor: AuthUiColors.white,
-      body: CustomScrollView(
-        slivers: [
-          SliverAppBar(
-            automaticallyImplyLeading: false,
-            pinned: false,
-            floating: false,
-            expandedHeight: 300,
-            flexibleSpace: FlexibleSpaceBar(
-              background: AuthHeader(
-                title: 'Create Account',
-                subtitle: 'Join us to start monitoring air quality',
-                logoIcon: FontAwesomeIcons.wind,
-                onBackPress: () => Navigator.of(context).pop(),
-              ),
+      body: Stack(
+        children: [
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: headerHeight,
+            child: AuthHeader(
+              title: 'Create Account',
+              subtitle: 'Join us to start monitoring air quality',
+              logoIcon: FontAwesomeIcons.wind,
+              onBackPress: () {
+                Navigator.of(context).pop();
+              },
             ),
           ),
-          SliverToBoxAdapter(
-            child: SafeArea(
+          Positioned(
+            top: headerHeight - overlapHeight,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: Container(
+              decoration: const BoxDecoration(
+                color: AuthUiColors.white,
+                borderRadius: BorderRadius.only(
+                  topLeft: Radius.circular(24),
+                  topRight: Radius.circular(24),
+                ),
+              ),
               child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 32),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const SizedBox(height: 8),
                     const Text(
                       'Sign Up',
-                      style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: AuthUiColors.textDark),
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.bold,
+                        color: AuthUiColors.textDark,
+                      ),
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 32),
@@ -166,20 +187,33 @@ class _SignupScreenState extends State<SignupScreen> {
                       controller: _passwordController,
                       hintText: 'Create a password',
                       showPassword: _showPassword,
-                      onToggle: () => setState(() => _showPassword = !_showPassword),
+                      onToggle: () {
+                        setState(() {
+                          _showPassword = !_showPassword;
+                        });
+                      },
                     ),
                     _buildPasswordField(
                       label: 'Confirm Password',
                       controller: _confirmPasswordController,
                       hintText: 'Confirm your password',
                       showPassword: _showConfirmPassword,
-                      onToggle: () => setState(() => _showConfirmPassword = !_showConfirmPassword),
+                      onToggle: () {
+                        setState(() {
+                          _showConfirmPassword = !_showConfirmPassword;
+                        });
+                      },
                     ),
                     GestureDetector(
-                      onTap: () => setState(() => _acceptTerms = !_acceptTerms),
+                      onTap: () {
+                        setState(() {
+                          _acceptTerms = !_acceptTerms;
+                        });
+                      },
                       child: Padding(
                         padding: const EdgeInsets.only(bottom: 32),
                         child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Container(
                               width: 20,
@@ -202,7 +236,11 @@ class _SignupScreenState extends State<SignupScreen> {
                               child: RichText(
                                 text: TextSpan(
                                   text: 'I agree to the ',
-                                  style: const TextStyle(fontSize: 14, color: AuthUiColors.textGrey, height: 1.4),
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    color: AuthUiColors.textGrey,
+                                    height: 1.4,
+                                  ),
                                   children: [
                                     TextSpan(
                                       text: 'Terms of Service',
@@ -233,19 +271,25 @@ class _SignupScreenState extends State<SignupScreen> {
                         ),
                       ),
                     ),
+
                     ElevatedButton(
                       onPressed: _isLoading ? null : _handleSignup,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AuthUiColors.primaryGreen,
                         foregroundColor: AuthUiColors.white,
                         padding: const EdgeInsets.symmetric(vertical: 16),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
                         elevation: 2,
                         shadowColor: Colors.black.withOpacity(0.1),
                       ),
                       child: Text(
                         _isLoading ? 'Creating Account...' : 'Create Account',
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 24),
@@ -254,13 +298,22 @@ class _SignupScreenState extends State<SignupScreen> {
                       children: [
                         const Text(
                           "Already have an account? ",
-                          style: TextStyle(fontSize: 14, color: AuthUiColors.textGrey),
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: AuthUiColors.textGrey,
+                          ),
                         ),
                         GestureDetector(
-                          onTap: () => Navigator.of(context).pushReplacementNamed('/login'),
+                          onTap: () {
+                            Navigator.of(context).pushReplacementNamed('/login');
+                          },
                           child: const Text(
                             'Sign in here',
-                            style: TextStyle(fontSize: 14, color: AuthUiColors.primaryGreen, fontWeight: FontWeight.w600),
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: AuthUiColors.primaryGreen,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ],
@@ -289,7 +342,14 @@ class _SignupScreenState extends State<SignupScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AuthUiColors.textDark)),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: AuthUiColors.textDark,
+            ),
+          ),
           const SizedBox(height: 8),
           Container(
             decoration: BoxDecoration(
@@ -307,13 +367,16 @@ class _SignupScreenState extends State<SignupScreen> {
                     controller: controller,
                     keyboardType: keyboardType,
                     textCapitalization: autoCapitalize,
-                    decoration: const InputDecoration(
-                      hintText: '',
-                      hintStyle: TextStyle(color: AuthUiColors.textGrey),
+                    decoration: InputDecoration(
+                      hintText: hintText,
+                      hintStyle: const TextStyle(color: AuthUiColors.textGrey),
                       border: InputBorder.none,
-                      contentPadding: EdgeInsets.symmetric(vertical: 12),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 12),
                     ),
-                    style: const TextStyle(color: AuthUiColors.textDark, fontSize: 16),
+                    style: const TextStyle(
+                      color: AuthUiColors.textDark,
+                      fontSize: 16,
+                    ),
                   ),
                 ),
               ],
@@ -336,7 +399,14 @@ class _SignupScreenState extends State<SignupScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AuthUiColors.textDark)),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: AuthUiColors.textDark,
+            ),
+          ),
           const SizedBox(height: 8),
           Container(
             decoration: BoxDecoration(
@@ -359,7 +429,10 @@ class _SignupScreenState extends State<SignupScreen> {
                       border: InputBorder.none,
                       contentPadding: const EdgeInsets.symmetric(vertical: 12),
                     ),
-                    style: const TextStyle(color: AuthUiColors.textDark, fontSize: 16),
+                    style: const TextStyle(
+                      color: AuthUiColors.textDark,
+                      fontSize: 16,
+                    ),
                   ),
                 ),
                 GestureDetector(
@@ -378,6 +451,35 @@ class _SignupScreenState extends State<SignupScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildDivider() {
+    return const Row(
+      children: [
+        Expanded(
+          child: Divider(
+            height: 1,
+            color: AuthUiColors.borderGrey,
+          ),
+        ),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: 16),
+          child: Text(
+            'or',
+            style: TextStyle(
+              fontSize: 14,
+              color: AuthUiColors.textGrey,
+            ),
+          ),
+        ),
+        Expanded(
+          child: Divider(
+            height: 1,
+            color: AuthUiColors.borderGrey,
+          ),
+        ),
+      ],
     );
   }
 }

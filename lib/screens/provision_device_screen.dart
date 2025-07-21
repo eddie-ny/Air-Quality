@@ -5,6 +5,8 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart'; // Import BluetoothDe
 import '../providers/device_provider.dart'; // Import your DeviceProvider
 
 class ProvisionDeviceScreen extends StatefulWidget {
+  // This constructor allows passing a pre-scanned BluetoothDevice
+  // if the user initiated provisioning from the DeviceScreen.
   final BluetoothDevice? device; 
 
   const ProvisionDeviceScreen({Key? key, this.device}) : super(key: key);
@@ -29,17 +31,20 @@ class _ProvisionDeviceScreenState extends State<ProvisionDeviceScreen> {
   @override
   void initState() {
     super.initState();
+    // If a device was passed to the screen (e.g., from a scan result in DeviceScreen),
+    // pre-select it.
     _selectedDevice = widget.device;
 
     // --- Optional: Pre-fill Firebase credentials for convenience ---
-    // Ensure these strings are directly assigned, not commented out.
-    // Use your actual Firebase Project ID and Web API Key
-    _firebaseHostController.text = "air-quality-60dbc.firebaseio.com";
-    _firebaseApiKeyController.text = "AIzaSyAarSBnNMC9IK9iazkRYr0PBLpb7OmvCf8";
+    // This assumes you know your project's Firebase RTDB URL and Web API Key.
+    // Replace with your actual values if you want them to auto-fill.
+    _firebaseHostController.text = "air-quality-60dbc.firebaseio.com"; // YOUR FIREBASE PROJECT ID
+    _firebaseApiKeyController.text = "AIzaSyAarSBnNMC9IK9iazkRYr0PBLpb7OmvCf8"; // YOUR FIREBASE WEB API KEY
   }
 
   @override
   void dispose() {
+    // --- Dispose controllers to prevent memory leaks ---
     _wifiSsidController.dispose();
     _wifiPassController.dispose();
     _firebaseHostController.dispose();
@@ -50,8 +55,6 @@ class _ProvisionDeviceScreenState extends State<ProvisionDeviceScreen> {
   // --- Function to scan for BLE devices and allow selection ---
   void _scanAndSelectDevice() async {
     final provider = Provider.of<DeviceProvider>(context, listen: false);
-    // Clear previous scan results before new scan
-    provider.availableDevices.clear(); // Ensure the list is cleared for fresh results
     await provider.scanForDevices(); // Trigger BLE scan
 
     // --- Show a bottom sheet with scanned devices ---
@@ -114,7 +117,7 @@ class _ProvisionDeviceScreenState extends State<ProvisionDeviceScreen> {
     // --- Provide feedback to the user ---
     if (success) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Device provisioned successfully! The ESP32 should now connect to WiFi.')),
+        const SnackBar(content: Text('Device provisioned successfully! The ESP32 should now connect to WiFi and Firebase.')),
       );
       // Navigate back to the DeviceScreen after successful provisioning
       Navigator.of(context).pop();
@@ -191,7 +194,7 @@ class _ProvisionDeviceScreenState extends State<ProvisionDeviceScreen> {
                       border: OutlineInputBorder(),
                     ),
                     validator: (value) => value!.isEmpty ? 'Please enter Firebase API Key' : null,
-                    obscureText: true, // Hide API key input
+                    obscureText: true, // Treat API key as sensitive
                   ),
                   const SizedBox(height: 24),
 

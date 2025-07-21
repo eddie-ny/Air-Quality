@@ -1,6 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_database/firebase_database.dart'; // NEW: For Realtime Database
+import 'package:firebase_database/firebase_database.dart'; // For Realtime Database
 import '../models/air_quality_data.dart';
 import 'package:flutter/foundation.dart'; // For debugPrint
 import 'dart:convert'; // For jsonEncode/jsonDecode
@@ -9,7 +9,7 @@ import 'dart:async'; // Required for Stream
 class FirebaseService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   final FirebaseAuth _auth = FirebaseAuth.instance;
-  final FirebaseDatabase _realtimeDb = FirebaseDatabase.instance; // NEW: Realtime Database instance
+  final FirebaseDatabase _realtimeDb = FirebaseDatabase.instance;
 
   // --- Firebase Authentication Methods ---
   Stream<User?> get authStateChanges => _auth.authStateChanges();
@@ -40,8 +40,6 @@ class FirebaseService {
         password: password,
       );
       debugPrint('FirebaseService: Sign up successful for user: ${userCredential.user?.uid}');
-      // Optional: Send email verification right after signup
-      // await userCredential.user?.sendEmailVerification();
       return userCredential;
     } on FirebaseAuthException catch (e) {
       debugPrint('FirebaseService: Sign up failed: ${e.code} - ${e.message}');
@@ -60,9 +58,6 @@ class FirebaseService {
     } on FirebaseAuthException catch (e) {
       debugPrint('FirebaseService: Sending password reset email failed: ${e.code} - ${e.message}');
       rethrow;
-    } catch (e) {
-      debugPrint('FirebaseService: An unexpected error occurred sending reset email: $e');
-      rethrow;
     }
   }
 
@@ -77,35 +72,34 @@ class FirebaseService {
     }
   }
 
-  // --- Firebase Realtime Database Methods (NEW for processed sensor data) ---
+  // --- Firebase Realtime Database Methods (RAW Data from MCU, PROCESSED Data from App) ---
 
-  /// Provides a stream of the latest processed air quality data for a specific device from RTDB.
-  Stream<AirQualityData?> getLatestProcessedAirQualityDataStream(String deviceId) {
-    debugPrint('FirebaseService: Subscribing to RTDB latest status for device: $deviceId');
-    return _realtimeDb.ref('devices/$deviceId/latestStatus').onValue.map((event) {
+  /// Provides a stream of the latest RAW air quality data for a specific device from RTDB.
+  Stream<AirQualityData?> getLatestRawAirQualityDataStream(String deviceId) {
+    debugPrint('FirebaseService: Subscribing to RTDB latest RAW status for device: $deviceId');
+    return _realtimeDb.ref('devices/$deviceId/latestRawStatus').onValue.map((event) {
       if (event.snapshot.exists && event.snapshot.value != null) {
         final Map<dynamic, dynamic> data = event.snapshot.value as Map<dynamic, dynamic>;
         final Map<String, dynamic> stringData = data.map((key, value) => MapEntry(key.toString(), value));
-        debugPrint('FirebaseService: Received RTDB latest status: ${jsonEncode(stringData)}');
-        return AirQualityData.fromJson(stringData);
+        debugPrint('FirebaseService: Received RTDB latest RAW status: ${jsonEncode(stringData)}');
+        return AirQualityData.fromJson(stringData); // Model must be able to parse raw Rs, R0, timestamp
       }
-      debugPrint('FirebaseService: No RTDB latest status data for device: $deviceId');
+      debugPrint('FirebaseService: No RTDB latest RAW status data for device: $deviceId');
       return null;
     });
-    // .onError() is handled by the StreamSubscription.listen() method.
   }
 
-  /// Fetches historical processed air quality data for a specific device and time range from RTDB.
-  Future<List<AirQualityData>> getHistoricalProcessedAirQualityData(
+  /// Fetches historical RAW air quality data for a specific device and time range from RTDB.
+  Future<List<AirQualityData>> getHistoricalRawAirQualityData(
     String deviceId, DateTime startDate, DateTime endDate
   ) async {
-    debugPrint('FirebaseService: Fetching RTDB historical data for device: $deviceId from ${startDate.toIso8601String()} to ${endDate.toIso8601String()}');
+    debugPrint('FirebaseService: Fetching RTDB historical RAW data for device: $deviceId from ${startDate.toIso8601String()} to ${endDate.toIso8601String()}');
     try {
       final startMillis = startDate.millisecondsSinceEpoch;
       final endMillis = endDate.millisecondsSinceEpoch;
 
-      final snapshot = await _realtimeDb.ref('devices/$deviceId/processedSensorData')
-          .orderByChild('timestamp') // Order by the original sensor timestamp
+      final snapshot = await _realtimeDb.ref('devices/$deviceId/rawSensorData')
+          .orderByChild('timestamp') 
           .startAt(startMillis)
           .endAt(endMillis)
           .get();
@@ -115,29 +109,51 @@ class FirebaseService {
         Map<dynamic, dynamic> values = snapshot.value as Map<dynamic, dynamic>;
         values.forEach((key, value) {
           final Map<String, dynamic> data = (value as Map<dynamic, dynamic>).map((k, v) => MapEntry(k.toString(), v));
-          // Add the unique pushId (key) as the 'id' for AirQualityData
-          history.add(AirQualityData.fromJson({'id': key.toString(), ...data}));
+          history.add(AirQualityData.fromJson({'id': key.toString(), ...data})); // Model must parse raw
         });
       }
-      // Ensure history is sorted by timestamp if not guaranteed by orderByChild
       history.sort((a, b) => a.timestamp.compareTo(b.timestamp));
-      debugPrint('FirebaseService: Fetched ${history.length} RTDB history records for device: $deviceId');
+      debugPrint('FirebaseService: Fetched ${history.length} RTDB historical RAW records for device: $deviceId');
       return history;
     } catch (e) {
-      debugPrint('FirebaseService: Error fetching RTDB history data: $e');
-      rethrow; // Re-throw to be caught by provider
+      debugPrint('FirebaseService: Error fetching RTDB historical RAW data: $e');
+      rethrow; 
     }
   }
 
-  /// Deletes air quality data older than specified days from RTDB for all associated devices.
+  /// Saves processed air quality data to RTDB for historical logging.
+  Future<void> saveProcessedData(AirQualityData processedData, String deviceId) async {
+    debugPrint('FirebaseService: Saving processed data to RTDB for device: $deviceId');
+    try {
+      final path = 'devices/$deviceId/processedSensorData'; // Separate path for processed history
+      await _realtimeDb.ref(path).push().set(processedData.toJson()); // Push generates a unique key.
+      debugPrint('FirebaseService: Processed data saved successfully.');
+    } catch (e) {
+      debugPrint('FirebaseService: Error saving processed data: $e');
+      rethrow;
+    }
+  }
+
+  /// Updates the latest processed status in RTDB (for dashboard).
+  Future<void> updateLatestProcessedStatus(AirQualityData processedData, String deviceId) async {
+    debugPrint('FirebaseService: Updating latest processed status for device: $deviceId');
+    try {
+      final path = 'devices/$deviceId/latestProcessedStatus'; // Dedicated path for latest processed status
+      await _realtimeDb.ref(path).set(processedData.toJson()); // Use .set() to overwrite
+      debugPrint('FirebaseService: Latest processed status updated.');
+    } catch (e) {
+      debugPrint('FirebaseService: Error updating latest processed status: $e');
+      rethrow;
+    }
+  }
+
+  /// Deletes old RAW and PROCESSED data from RTDB.
   Future<void> deleteOldData(int olderThanDays) async {
      debugPrint('FirebaseService: Deleting old RTDB data START. Older than $olderThanDays days.');
     try {
       final cutoffDate = DateTime.now().subtract(Duration(days: olderThanDays));
       final cutoffMillis = cutoffDate.millisecondsSinceEpoch;
 
-      // Fetch all device IDs that the current user has access to from Firestore
-      // Only delete data for devices linked to the current user to prevent accidental mass deletion
       final userId = _auth.currentUser?.uid;
       if (userId == null) {
         debugPrint('FirebaseService: Cannot delete old data, no authenticated user.');
@@ -151,26 +167,42 @@ class FirebaseService {
       }
 
       for (var deviceDoc in userDevicesSnapshot.docs) {
-        String deviceId = deviceDoc.id; // Get deviceId from the user's linked devices
+        String deviceId = deviceDoc.id;
         
-        final deviceHistoryRef = _realtimeDb.ref('devices/$deviceId/processedSensorData');
-        final oldDataSnapshot = await deviceHistoryRef
+        // Delete old RAW data
+        final deviceRawHistoryRef = _realtimeDb.ref('devices/$deviceId/rawSensorData');
+        final oldRawDataSnapshot = await deviceRawHistoryRef
             .orderByChild('timestamp')
             .endAt(cutoffMillis)
             .get();
 
-        if (oldDataSnapshot.exists && oldDataSnapshot.value != null) {
-          Map<dynamic, dynamic> oldValues = oldDataSnapshot.value as Map<dynamic, dynamic>;
-          debugPrint('FirebaseService: Found ${oldValues.length} old RTDB records for device $deviceId.');
+        if (oldRawDataSnapshot.exists && oldRawDataSnapshot.value != null) {
+          Map<dynamic, dynamic> oldValues = oldRawDataSnapshot.value as Map<dynamic, dynamic>;
+          debugPrint('FirebaseService: Found ${oldValues.length} old RAW RTDB records for device $deviceId.');
           
           Map<String, dynamic> updates = {};
-          oldValues.forEach((key, value) {
-            updates['$key'] = null; // Setting to null deletes the path
-          });
-          await deviceHistoryRef.update(updates);
-          debugPrint('FirebaseService: Deleted old RTDB data for device $deviceId.');
+          oldValues.forEach((key, value) { updates['$key'] = null; });
+          await deviceRawHistoryRef.update(updates);
+          debugPrint('FirebaseService: Deleted old RAW RTDB data for device $deviceId.');
         } else {
-          debugPrint('FirebaseService: No old RTDB data found for device $deviceId.');
+          debugPrint('FirebaseService: No old RAW RTDB data found for device $deviceId.');
+        }
+
+        // Delete old PROCESSED data (if app is saving it)
+        final deviceProcessedHistoryRef = _realtimeDb.ref('devices/$deviceId/processedSensorData'); 
+        final oldProcessedDataSnapshot = await deviceProcessedHistoryRef
+            .orderByChild('timestamp')
+            .endAt(cutoffMillis)
+            .get();
+        if (oldProcessedDataSnapshot.exists && oldProcessedDataSnapshot.value != null) {
+            Map<dynamic, dynamic> oldValues = oldProcessedDataSnapshot.value as Map<dynamic, dynamic>;
+            debugPrint('FirebaseService: Found ${oldValues.length} old PROCESSED RTDB records for device $deviceId.');
+            Map<String, dynamic> updates = {};
+            oldValues.forEach((key, value) { updates['$key'] = null; });
+            await deviceProcessedHistoryRef.update(updates);
+            debugPrint('FirebaseService: Deleted old PROCESSED RTDB data for device $deviceId.');
+        } else {
+            debugPrint('FirebaseService: No old PROCESSED RTDB data found for device $deviceId.');
         }
       }
 
@@ -181,7 +213,7 @@ class FirebaseService {
      debugPrint('FirebaseService: Deleting old RTDB data END.');
   }
 
-  // --- Firebase Firestore Methods (User-Device Association & Original Data Storage) ---
+  // --- Firebase Firestore Methods (User-Device Association) ---
 
   /// Saves an association between a user and a provisioned device in Firestore.
   Future<void> saveUserDeviceAssociation(String userId, String deviceId, String deviceName, String macAddress) async {
@@ -205,26 +237,21 @@ class FirebaseService {
     return _firestore.collection('users').doc(userId).collection('devices')
         .snapshots()
         .map((snapshot) => snapshot.docs.map((doc) => {'id': doc.id, ...doc.data()}).toList());
-        // .onError() is handled by the StreamSubscription.listen() method.
   }
 
-  // --- Your Original Firestore Methods (retained for backward compatibility if needed) ---
-  // Note: These are distinct from the RTDB methods for processed data.
-  // Decide if your app needs to write/read raw sensor data directly to Firestore anymore,
-  // or if all sensor data flow should be MCU -> RTDB -> Cloud Function -> Processed RTDB.
+  // --- Your Original Firestore Methods (now secondary, consider removing if no longer primary) ---
+  // These are kept for completeness, but likely won't be used for main sensor data operations.
+  // Primary flow: MCU -> RTDB (raw) -> App (process) -> RTDB (processed).
 
   Future<void> saveAirQualityData(AirQualityData data) async {
     debugPrint('FirebaseService: saveAirQualityData (Firestore) START');
     try {
-      // If data.id is null, Firestore will auto-generate it.
-      await _firestore.collection('air_quality_data').add(data.toJson()); // Using .add() for auto-ID
+      await _firestore.collection('air_quality_data').add(data.toJson());
       debugPrint('FirebaseService: saveAirQualityData (Firestore) - Firestore add operation completed.');
     } catch (e) {
       debugPrint('FirebaseService: saveAirQualityData (Firestore) - CAUGHT ERROR!');
-      debugPrint('Error saving air quality data to Firestore: ${e.toString()}');
       throw Exception('Failed to save data to Firestore');
     }
-     debugPrint('FirebaseService: saveAirQualityData (Firestore) END');
   }
 
   Future<AirQualityData?> getLatestAirQualityData() async {
@@ -235,23 +262,18 @@ class FirebaseService {
           .orderBy('timestamp', descending: true)
           .limit(1)
           .get();
-      debugPrint('FirebaseService: getLatestAirQualityData (Firestore) - Firestore get operation completed.');
-
       if (snapshot.docs.isNotEmpty) {
         return AirQualityData.fromJson(snapshot.docs.first.data());
       }
-      debugPrint('FirebaseService: getLatestAirQualityData (Firestore) - No documents found.');
       return null;
     } catch (e) {
-      debugPrint('FirebaseService: getLatestAirQualityData (Firestore) - CAUGHT ERROR!');
-      debugPrint('Error getting latest air quality data from Firestore: ${e.toString()}');
+      debugPrint('FirebaseService: Error getting latest air quality data from Firestore: ${e.toString()}');
       return null;
     }
   }
 
   Future<List<AirQualityData>> getAirQualityHistory(
-    DateTime startDate,
-    DateTime endDate
+    DateTime startDate, DateTime endDate
   ) async {
     debugPrint('FirebaseService: getAirQualityHistory (Firestore) START');
     try {
@@ -261,16 +283,9 @@ class FirebaseService {
           .where('timestamp', isLessThanOrEqualTo: Timestamp.fromDate(endDate))
           .orderBy('timestamp', descending: true)
           .get();
-      debugPrint('FirebaseService: getAirQualityHistory (Firestore) - Firestore query EXECUTED.');
-
-      return snapshot.docs
-          .map((doc) => AirQualityData.fromJson(doc.data()))
-          .toList();
+      return snapshot.docs.map((doc) => AirQualityData.fromJson(doc.data())).toList();
     } on FirebaseException catch (e) {
       debugPrint('FirebaseService: getAirQualityHistory (Firestore) - CAUGHT FIREBASE ERROR! Code: ${e.code}, Message: ${e.message}');
-      if (e.code == 'failed-precondition') {
-          debugPrint('Firestore Index Missing! Check Firebase console for suggested index.');
-      }
       return [];
     } catch (e) {
       debugPrint('FirebaseService: getAirQualityHistory (Firestore) - CAUGHT GENERIC ERROR! $e');

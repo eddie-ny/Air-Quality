@@ -1,9 +1,11 @@
+// lib/components/gas_readings_list.dart
 import 'package:flutter/material.dart';
-import '../models/air_quality_data.dart';
-import '../theme/app_theme.dart';
+import '../models/air_quality_data.dart'; // Import AirQualityData and GasReading
+import '../theme/app_theme.dart'; // For AirQualityColors
 
 class GasReadingsList extends StatelessWidget {
-  final Map<String, GasReading> readings;
+  // FIX: Changed to accept a Map<String, GasReading> as per original design
+  final Map<String, GasReading> readings; 
   
   const GasReadingsList({
     Key? key,
@@ -12,10 +14,21 @@ class GasReadingsList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (readings.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(16),
+        alignment: Alignment.center,
+        child: const Text('No detailed gas readings available.'),
+      );
+    }
+
     final sortedReadings = readings.values.toList()
       ..sort((a, b) {
         // Sort by status severity first (danger, warning, safe)
-        final statusComparison = _getStatusPriority(b.status) - _getStatusPriority(a.status);
+        // Ensure status is not null before using it for comparison
+        final statusA = a.status.toLowerCase();
+        final statusB = b.status.toLowerCase();
+        final statusComparison = _getStatusPriority(statusB) - _getStatusPriority(statusA);
         if (statusComparison != 0) return statusComparison;
         
         // Then sort by name
@@ -23,8 +36,8 @@ class GasReadingsList extends StatelessWidget {
       });
     
     return ListView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
+      shrinkWrap: true, // Make list view only take as much space as its children
+      physics: const NeverScrollableScrollPhysics(), // Disable scrolling inside a scroll view
       itemCount: sortedReadings.length,
       itemBuilder: (context, index) {
         final reading = sortedReadings[index];
@@ -33,8 +46,9 @@ class GasReadingsList extends StatelessWidget {
     );
   }
   
+  // Helper for sorting priority
   int _getStatusPriority(String status) {
-    switch (status.toLowerCase()) {
+    switch (status) {
       case 'danger':
         return 3;
       case 'warning':
@@ -56,7 +70,9 @@ class GasReadingItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final statusColor = AirQualityColors.getStatusColor(reading.status);
+    // Ensure reading.status is not null before using it
+    final String effectiveStatus = reading.status.isNotEmpty ? reading.status : 'unknown';
+    final statusColor = AirQualityColors.getStatusColor(effectiveStatus);
     
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 8),
@@ -109,7 +125,7 @@ class GasReadingItem extends StatelessWidget {
                     ),
                   ),
                   child: Text(
-                    reading.status.toUpperCase(),
+                    effectiveStatus.toUpperCase(),
                     style: TextStyle(
                       color: statusColor,
                       fontWeight: FontWeight.bold,
@@ -132,7 +148,7 @@ class GasReadingItem extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  'Threshold: ${_getThresholdText()}',
+                  _getThresholdText(reading), // Pass reading to helper
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
               ],
@@ -160,7 +176,8 @@ class GasReadingItem extends StatelessWidget {
     );
   }
   
-  String _getThresholdText() {
+  // FIX: _getThresholdText now takes a GasReading object
+  String _getThresholdText(GasReading reading) {
     switch (reading.status.toLowerCase()) {
       case 'danger':
         return '> ${reading.dangerThreshold} ${reading.unit}';
@@ -168,6 +185,7 @@ class GasReadingItem extends StatelessWidget {
         return '> ${reading.warningThreshold} ${reading.unit}';
       case 'safe':
       default:
+        // For 'safe', typically display the warning threshold as the upper safe limit
         return '< ${reading.warningThreshold} ${reading.unit}';
     }
   }

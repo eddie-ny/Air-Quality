@@ -1,16 +1,19 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_blue_plus/flutter_blue_plus.dart'; // Import BluetoothDevice
+import 'package:flutter_blue_plus/flutter_blue_plus.dart'; // For BluetoothDevice
+import 'package:firebase_auth/firebase_auth.dart'; // For auth state
+// If you're using providers globally
 
-// Import the new ProvisionDeviceScreen
-import 'screens/provision_device_screen.dart'; // Make sure this path is correct
-
-// Import other existing screens
+// Auth-related screens
 import 'auth/landing_screen.dart';
 import 'auth/login_screen.dart';
 import 'auth/signup_screen.dart';
 import 'auth/forgot_password_screen.dart';
-import 'screens/home_screen.dart';
 
+// Main app screens
+import 'screens/home_screen.dart';
+import 'screens/provision_device_screen.dart';
+
+// App theme
 import 'theme/app_theme.dart';
 
 class AirQualityApp extends StatelessWidget {
@@ -18,36 +21,57 @@ class AirQualityApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Air Quality Monitor',
-      debugShowCheckedModeBanner: false,
+    return StreamBuilder<User?>(
+      stream: FirebaseAuth.instance.authStateChanges(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const MaterialApp(
+            home: Scaffold(
+              body: Center(child: CircularProgressIndicator()),
+            ),
+          );
+        }
 
-      theme: AppTheme.lightTheme,
-      darkTheme: AppTheme.darkTheme,
-      themeMode: ThemeMode.system,
+        final bool isLoggedIn = snapshot.hasData && snapshot.data != null;
 
-      initialRoute: '/landing', // Your app still starts on the landing page
+        return MaterialApp(
+          title: 'Air Quality Monitor',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.lightTheme,
+          darkTheme: AppTheme.darkTheme,
+          themeMode: ThemeMode.system,
+          home: isLoggedIn ? const HomeScreen() : const LandingScreen(),
 
-      routes: {
-        '/landing': (context) => const LandingScreen(),
 
-        // Authentication Routes
-        '/login': (context) => const LoginScreen(),
-        '/signup': (context) => const SignupScreen(),
-        '/forgot-password': (context) => const ForgotPasswordScreen(),
+          routes: {
+            '/landing': (context) => const LandingScreen(),
+            '/login': (context) => const LoginScreen(),
+            '/signup': (context) => const SignupScreen(),
+            '/forgot-password': (context) => const ForgotPasswordScreen(),
+            '/home': (context) => const HomeScreen(),
+          },
 
-        // Main Application Route
-        '/home': (context) => const HomeScreen(),
+          onGenerateRoute: (settings) {
+            if (settings.name == '/provision-device') {
+              final args = settings.arguments;
 
-        // --- NEW ROUTE for Provisioning ---
-        '/provision-device': (context) {
-          final args = ModalRoute.of(context)?.settings.arguments;
-          // The error "The method 'ProvisionDeviceScreen' isn't defined" for this line
-          // is typically a compiler/IDE caching issue or a deeper FlutterBluePlus problem
-          // if all imports and syntax are otherwise correct.
-          // The code itself is syntactically correct for passing a BluetoothDevice.
-          return ProvisionDeviceScreen(device: args is BluetoothDevice ? args : null);
-        },
+              return MaterialPageRoute(
+                builder: (context) => ProvisionDeviceScreen(
+                  device: args is BluetoothDevice ? args : null,
+                ),
+              );
+            }
+
+            // Optional: fallback for unknown routes
+            return MaterialPageRoute(
+              builder: (context) => const Scaffold(
+                body: Center(
+                  child: Text('Page not found'),
+                ),
+              ),
+            );
+          },
+        );
       },
     );
   }

@@ -92,8 +92,9 @@ class DeviceCard extends StatelessWidget {
       );
     }
 
-    // Add Select Active button if not already active and not connected (or even if connected for clarity)
-    if (!isSelectedActive && !showProvisionButton) { // If it's a linked device and not provisionable
+    // Add Select Active button if not already active and not provisioned (linked devices only)
+    // The logic here decides if a "Set Active" button should appear alongside "Connect"
+    if (!isSelectedActive && !showProvisionButton) { 
       actionButtons.add(
         OutlinedButton(
           onPressed: () => onConnect(device), // Reuse onConnect to mean "set active"
@@ -130,13 +131,15 @@ class DeviceCard extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  device.name,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: textColor,
+                Expanded(
+                  child: Text(
+                    device.name,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: textColor,
+                    ),
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  overflow: TextOverflow.ellipsis,
                 ),
                 if (isSelectedActive)
                   Icon(Icons.check_circle, color: Theme.of(context).primaryColor),
