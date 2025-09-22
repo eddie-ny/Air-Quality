@@ -81,34 +81,41 @@ class NotificationService {
   Future<void> _createNotificationChannels() async {
     debugPrint('NotificationService: Creating notification channels...');
 
-    // Danger channel
+    // Danger channel - CRITICAL PRIORITY for heads-up display
     const AndroidNotificationChannel dangerChannel = AndroidNotificationChannel(
       'danger_channel',
       'Danger Alerts',
-      description: 'Notifications for dangerous gas levels',
-      importance: Importance.max,
+      description: 'Critical notifications for dangerous gas levels',
+      importance: Importance.max, // This enables heads-up notifications
+      priority: Priority.max,
       playSound: true,
       enableVibration: true,
       showBadge: true,
+      enableLights: true,
+      ledColor: Color(0xFFFF0000), // Red LED
     );
 
-    // Warning channel
+    // Warning channel - HIGH PRIORITY for heads-up display
     const AndroidNotificationChannel warningChannel = AndroidNotificationChannel(
       'warning_channel',
-      'Warning Alerts',
-      description: 'Notifications for elevated gas levels',
-      importance: Importance.high,
+      'Warning Alerts', 
+      description: 'High priority notifications for elevated gas levels',
+      importance: Importance.high, // This also enables heads-up notifications
+      priority: Priority.high,
       playSound: true,
       enableVibration: true,
       showBadge: true,
+      enableLights: true,
+      ledColor: Color(0xFFFFC107), // Amber LED
     );
 
-    // Info channel
+    // Info channel - NORMAL PRIORITY
     const AndroidNotificationChannel infoChannel = AndroidNotificationChannel(
       'info_channel',
       'Information',
       description: 'General information notifications',
-      importance: Importance.defaultImportance,
+      importance: Importance.high, // Upgraded from default for better visibility
+      priority: Priority.high,
       playSound: true,
       enableVibration: true,
       showBadge: true,
@@ -211,21 +218,35 @@ class NotificationService {
         androidDetails = AndroidNotificationDetails(
           'danger_channel',
           'Danger Alerts',
-          channelDescription: 'Notifications for dangerous gas levels',
-          importance: Importance.max,
-          priority: Priority.high,
+          channelDescription: 'Critical notifications for dangerous gas levels',
+          importance: Importance.max, // Maximum importance for heads-up display
+          priority: Priority.max, // Maximum priority
           color: const Color(0xFFF44336), // Red
           playSound: playSound,
           enableVibration: vibrate,
           icon: '@mipmap/ic_launcher',
           largeIcon: const DrawableResourceAndroidBitmap('@mipmap/ic_launcher'),
+          // Critical features for heads-up notifications:
+          fullScreenIntent: true, // Shows over lock screen
+          category: AndroidNotificationCategory.alarm, // Treated as alarm
+          visibility: NotificationVisibility.public, // Shows on lock screen
+          // Custom vibration pattern for danger
+          vibrationPattern: vibrate ? Int64List.fromList([0, 500, 200, 500, 200, 500]) : null,
+          enableLights: true,
+          ledColor: const Color(0xFFFF0000),
+          ledOnMs: 1000,
+          ledOffMs: 500,
+          // Sound configuration
+          sound: playSound ? const RawResourceAndroidNotificationSound('notification') : null,
+          playSound: playSound,
         );
 
         iosDetails = DarwinNotificationDetails(
           presentAlert: true,
           presentBadge: true,
           presentSound: playSound,
-          interruptionLevel: InterruptionLevel.critical, // iOS 15+
+          interruptionLevel: InterruptionLevel.critical, // iOS 15+ critical alerts
+          criticalAlert: true, // This bypasses Do Not Disturb
         );
         break;
 
@@ -234,21 +255,33 @@ class NotificationService {
         androidDetails = AndroidNotificationDetails(
           'warning_channel',
           'Warning Alerts',
-          channelDescription: 'Notifications for elevated gas levels',
-          importance: Importance.high,
+          channelDescription: 'High priority notifications for elevated gas levels',
+          importance: Importance.high, // High importance for heads-up display
           priority: Priority.high,
           color: const Color(0xFFFFC107), // Amber
           playSound: playSound,
           enableVibration: vibrate,
           icon: '@mipmap/ic_launcher',
           largeIcon: const DrawableResourceAndroidBitmap('@mipmap/ic_launcher'),
+          // Features for heads-up notifications:
+          category: AndroidNotificationCategory.reminder,
+          visibility: NotificationVisibility.public,
+          // Custom vibration pattern for warning
+          vibrationPattern: vibrate ? Int64List.fromList([0, 300, 100, 300]) : null,
+          enableLights: true,
+          ledColor: const Color(0xFFFFC107),
+          ledOnMs: 800,
+          ledOffMs: 800,
+          // Sound configuration
+          sound: playSound ? const RawResourceAndroidNotificationSound('notification') : null,
+          playSound: playSound,
         );
 
         iosDetails = DarwinNotificationDetails(
           presentAlert: true,
           presentBadge: true,
           presentSound: playSound,
-          interruptionLevel: InterruptionLevel.active,
+          interruptionLevel: InterruptionLevel.timeSensitive, // iOS 15+ time sensitive
         );
         break;
 
