@@ -29,9 +29,11 @@ void main() async {
   );
   debugPrint('main: Firebase initialized');
 
-  debugPrint('main: Initializing NotificationService...');
-  await NotificationService().init(); // Singleton
-  debugPrint('main: NotificationService initialized');
+  debugPrint('Initializing notification services...');
+  await NotificationService().init();
+  await AirQualityNotificationHelper().initialize();
+  debugPrint('Notification services initialized');
+  
 
   runApp(
     MultiProvider(
