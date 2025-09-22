@@ -15,7 +15,7 @@ class AirQualityData {
   final DateTime timestamp;
   final DateTime? processedAt; // Nullable
 
-  final Map<String, GasReading> readings; 
+  final Map<String, GasReading> readings;
 
   AirQualityData({
     String? id,
@@ -55,68 +55,215 @@ class AirQualityData {
 
   factory AirQualityData.fromJson(Map<String, dynamic> json) {
     DateTime _parseTimestamp(dynamic ts) {
-      if (ts is int) { return DateTime.fromMillisecondsSinceEpoch(ts); } 
-      else if (ts is Timestamp) { return ts.toDate(); } 
-      else if (ts is String) { try { return DateTime.parse(ts); } catch (e) { debugPrint('AirQualityData: Error parsing timestamp string: $e'); }}
-      debugPrint('AirQualityData: Unknown timestamp format: $ts. Using current time.');
+      if (ts == null) {
+        debugPrint('AirQualityData: Null timestamp received. Using current time.');
+        return DateTime.now();
+      }
+      
+      if (ts is int) {
+        if (ts == 0) {
+          debugPrint('AirQualityData: Zero timestamp received. Using current time.');
+          return DateTime.now();
+        }
+        return DateTime.fromMillisecondsSinceEpoch(ts);
+      } else if (ts is Timestamp) {
+        return ts.toDate();
+      } else if (ts is String) {
+        if (ts.isEmpty) {
+          debugPrint('AirQualityData: Empty timestamp string. Using current time.');
+          return DateTime.now();
+        }
+        try {
+          return DateTime.parse(ts);
+        } catch (e) {
+          debugPrint('AirQualityData: Error parsing timestamp string: $e');
+        }
+      }
+      debugPrint('AirQualityData: Unknown timestamp format: $ts (${ts.runtimeType}). Using current time.');
       return DateTime.now();
     }
 
-    Map<String, GasReading> readingsMap = {};
-    if (json['readings'] != null) {
-      (json['readings'] as Map<String, dynamic>).forEach((key, value) {
-        readingsMap[key] = GasReading.fromJson(value);
-      });
+    double _parseDouble(dynamic value, {double defaultValue = 0.0, String fieldName = 'unknown'}) {
+      if (value == null) {
+        debugPrint('AirQualityData: Null value for $fieldName. Using default: $defaultValue');
+        return defaultValue;
+      }
+      
+      if (value is num) {
+        if (value.isNaN || value.isInfinite) {
+          debugPrint('AirQualityData: Invalid numeric value for $fieldName (${value.toString()}). Using default: $defaultValue');
+          return defaultValue;
+        }
+        return value.toDouble();
+      }
+      
+      if (value is String) {
+        if (value.isEmpty) {
+          debugPrint('AirQualityData: Empty string for $fieldName. Using default: $defaultValue');
+          return defaultValue;
+        }
+        try {
+          double parsed = double.parse(value);
+          if (parsed.isNaN || parsed.isInfinite) {
+            debugPrint('AirQualityData: Invalid parsed value for $fieldName. Using default: $defaultValue');
+            return defaultValue;
+          }
+          return parsed;
+        } catch (e) {
+          debugPrint('AirQualityData: Error parsing string to double for $fieldName: $e. Using default: $defaultValue');
+          return defaultValue;
+        }
+      }
+      
+      debugPrint('AirQualityData: Unsupported type for $fieldName: ${value.runtimeType}. Using default: $defaultValue');
+      return defaultValue;
+    }
+
+    String? _parseString(dynamic value, {String? fieldName}) {
+      if (value == null) {
+        return null;
+      }
+      
+      if (value is String) {
+        return value.isEmpty ? null : value;
+      }
+      
+      // Convert other types to string if possible
+      if (value is num || value is bool) {
+        return value.toString();
+      }
+      
+      if (fieldName != null) {
+        debugPrint('AirQualityData: Unsupported type for $fieldName: ${value.runtimeType}');
+      }
+      return null;
+    }
+
+    Map<String, GasReading> _parseReadings(dynamic readingsData) {
+      Map<String, GasReading> readingsMap = {};
+      
+      if (readingsData == null) {
+        debugPrint('AirQualityData: No readings data provided');
+        return readingsMap;
+      }
+      
+      if (readingsData is! Map) {
+        debugPrint('AirQualityData: Readings data is not a Map. Type: ${readingsData.runtimeType}');
+        return readingsMap;
+      }
+      
+      try {
+        (readingsData as Map<String, dynamic>).forEach((key, value) {
+          if (key.isEmpty) {
+            debugPrint('AirQualityData: Skipping reading with empty key');
+            return;
+          }
+          
+          if (value == null) {
+            debugPrint('AirQualityData: Skipping reading with null value for key: $key');
+            return;
+          }
+          
+          try {
+            readingsMap[key] = GasReading.fromJson(value);
+          } catch (e) {
+            debugPrint('AirQualityData: Error parsing reading for key $key: $e');
+            // Continue with other readings instead of failing completely
+          }
+        });
+      } catch (e) {
+        debugPrint('AirQualityData: Error processing readings: $e');
+      }
+      
+      return readingsMap;
+    }
+
+    // Handle null or empty JSON
+    if (json.isEmpty) {
+      debugPrint('AirQualityData: Empty JSON data. Creating minimal instance.');
     }
 
     return AirQualityData(
-      id: json['id'] as String? ?? const Uuid().v4(),
-      rs: (json['Rs'] as num).toDouble(),
-      r0: (json['R0'] as num).toDouble(),
-      
-      ppm: (json['ppm'] as num?)?.toDouble(), 
-      overallStatus: json['status'] as String?, 
-      recommendation: json['recommendation'] as String?, 
-      
+      id: _parseString(json['id']) ?? const Uuid().v4(),
+      rs: _parseDouble(json['Rs'], fieldName: 'Rs'),
+      r0: _parseDouble(json['R0'], defaultValue: 1.0, fieldName: 'R0'), // Default to 1.0 to avoid division by zero
+
+      ppm: json['ppm'] != null ? _parseDouble(json['ppm'], fieldName: 'ppm') : null,
+      overallStatus: _parseString(json['status'], fieldName: 'status'),
+      recommendation: _parseString(json['recommendation'], fieldName: 'recommendation'),
+
       timestamp: _parseTimestamp(json['timestamp']),
       processedAt: json['processedAt'] != null ? _parseTimestamp(json['processedAt']) : null,
-      readings: readingsMap,
+      readings: _parseReadings(json['readings']),
     );
   }
 
   Map<String, dynamic> toJson() {
     final Map<String, dynamic> readingsJson = {};
-    readings.forEach((key, value) {
-      readingsJson[key] = value.toJson();
-    });
+    
+    // Handle empty readings map
+    if (readings.isNotEmpty) {
+      readings.forEach((key, value) {
+        if (key.isNotEmpty) { // Skip empty keys
+          try {
+            readingsJson[key] = value.toJson();
+          } catch (e) {
+            debugPrint('AirQualityData: Error serializing reading for key $key: $e');
+          }
+        }
+      });
+    }
 
     return {
       'id': id,
-      'Rs': rs, 
-      'R0': r0, 
-      if (ppm != null) 'ppm': ppm, 
-      if (overallStatus != null) 'status': overallStatus, 
-      if (recommendation != null) 'recommendation': recommendation,
-      'timestamp': timestamp.millisecondsSinceEpoch, 
+      'Rs': rs,
+      'R0': r0,
+      if (ppm != null && !ppm!.isNaN && !ppm!.isInfinite) 'ppm': ppm,
+      if (overallStatus != null && overallStatus!.isNotEmpty) 'status': overallStatus,
+      if (recommendation != null && recommendation!.isNotEmpty) 'recommendation': recommendation,
+      'timestamp': timestamp.millisecondsSinceEpoch,
       if (processedAt != null) 'processedAt': processedAt?.millisecondsSinceEpoch,
-      'readings': readingsJson,
+      if (readingsJson.isNotEmpty) 'readings': readingsJson,
     };
   }
 
-  // criticalReading getter remains unchanged
+  // Enhanced criticalReading getter with better null safety
   GasReading? get criticalReading {
     if (readings.isEmpty) return null;
-    List<GasReading> sortedReadings = readings.values.toList()
-      ..sort((a, b) {
-        double aRatio = a.dangerThreshold > 0 ? a.value / a.dangerThreshold : 0.0;
-        double bRatio = b.dangerThreshold > 0 ? b.value / b.dangerThreshold : 0.0;
+    
+    try {
+      List<GasReading> validReadings = readings.values
+          .where((reading) => 
+              reading.dangerThreshold > 0 && 
+              !reading.value.isNaN && 
+              !reading.value.isInfinite)
+          .toList();
+      
+      if (validReadings.isEmpty) return null;
+      
+      validReadings.sort((a, b) {
+        double aRatio = a.value / a.dangerThreshold;
+        double bRatio = b.value / b.dangerThreshold;
         return bRatio.compareTo(aRatio);
       });
-    return sortedReadings.first;
+      
+      return validReadings.first;
+    } catch (e) {
+      debugPrint('AirQualityData: Error getting critical reading: $e');
+      return null;
+    }
+  }
+
+  // Helper method to validate the data integrity
+  bool get isValid {
+    return id.isNotEmpty && 
+           !rs.isNaN && !rs.isInfinite && 
+           !r0.isNaN && !r0.isInfinite && r0 > 0 &&
+           (ppm == null || (!ppm!.isNaN && !ppm!.isInfinite));
   }
 }
 
-// GasReading class remains unchanged
+// Enhanced GasReading class with better null-safe handling
 class GasReading {
   final String name;
   final double value;
@@ -137,14 +284,66 @@ class GasReading {
   });
 
   factory GasReading.fromJson(Map<String, dynamic> json) {
+    double _parseDouble(dynamic value, {double defaultValue = 0.0, String fieldName = 'unknown'}) {
+      if (value == null) {
+        debugPrint('GasReading: Null value for $fieldName. Using default: $defaultValue');
+        return defaultValue;
+      }
+      
+      if (value is num) {
+        if (value.isNaN || value.isInfinite) {
+          debugPrint('GasReading: Invalid numeric value for $fieldName. Using default: $defaultValue');
+          return defaultValue;
+        }
+        return value.toDouble();
+      }
+      
+      if (value is String) {
+        if (value.isEmpty) {
+          return defaultValue;
+        }
+        try {
+          double parsed = double.parse(value);
+          if (parsed.isNaN || parsed.isInfinite) {
+            return defaultValue;
+          }
+          return parsed;
+        } catch (e) {
+          debugPrint('GasReading: Error parsing string to double for $fieldName: $e');
+          return defaultValue;
+        }
+      }
+      
+      return defaultValue;
+    }
+
+    String _parseString(dynamic value, String defaultValue, {String? fieldName}) {
+      if (value == null) {
+        return defaultValue;
+      }
+      
+      if (value is String) {
+        return value.isEmpty ? defaultValue : value;
+      }
+      
+      if (value is num || value is bool) {
+        return value.toString();
+      }
+      
+      if (fieldName != null) {
+        debugPrint('GasReading: Unsupported type for $fieldName: ${value.runtimeType}');
+      }
+      return defaultValue;
+    }
+
     return GasReading(
-      name: json['name'] as String,
-      value: (json['value'] as num).toDouble(),
-      unit: json['unit'] as String? ?? 'ppm',
-      status: json['status'] as String? ?? 'safe',
-      safeThreshold: (json['safeThreshold'] as num?)?.toDouble() ?? 0.0,
-      warningThreshold: (json['warningThreshold'] as num?)?.toDouble() ?? 0.0,
-      dangerThreshold: (json['dangerThreshold'] as num?)?.toDouble() ?? 0.0,
+      name: _parseString(json['name'], 'Unknown', fieldName: 'name'),
+      value: _parseDouble(json['value'], fieldName: 'value'),
+      unit: _parseString(json['unit'], 'ppm', fieldName: 'unit'),
+      status: _parseString(json['status'], 'safe', fieldName: 'status'),
+      safeThreshold: _parseDouble(json['safeThreshold'], fieldName: 'safeThreshold'),
+      warningThreshold: _parseDouble(json['warningThreshold'], fieldName: 'warningThreshold'),
+      dangerThreshold: _parseDouble(json['dangerThreshold'], fieldName: 'dangerThreshold'),
     );
   }
 
@@ -160,6 +359,21 @@ class GasReading {
     };
   }
 
-  double get percentage =>
-      dangerThreshold > 0 ? (value / dangerThreshold).clamp(0.0, 1.0) : 0.0;
+  double get percentage {
+    if (dangerThreshold <= 0 || value.isNaN || value.isInfinite || dangerThreshold.isNaN || dangerThreshold.isInfinite) {
+      return 0.0;
+    }
+    return (value / dangerThreshold).clamp(0.0, 1.0);
+  }
+
+  // Helper method to validate the reading
+  bool get isValid {
+    return name.isNotEmpty &&
+           !value.isNaN && !value.isInfinite &&
+           !safeThreshold.isNaN && !safeThreshold.isInfinite &&
+           !warningThreshold.isNaN && !warningThreshold.isInfinite &&
+           !dangerThreshold.isNaN && !dangerThreshold.isInfinite &&
+           unit.isNotEmpty &&
+           status.isNotEmpty;
+  }
 }
