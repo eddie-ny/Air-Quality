@@ -8,9 +8,10 @@ import 'app.dart'; // Your main MaterialApp setup
 import 'providers/air_quality_provider.dart';
 import 'providers/settings_provider.dart';
 import 'providers/device_provider.dart';
-import 'services/firebase_service.dart'; // Ensure FirebaseService is imported
-import 'services/esp32_service.dart'; // Ensure ESP32Service is imported
-import 'services/notification_service.dart'; // Ensure NotificationService is imported
+import 'services/firebase_service.dart';
+import 'services/esp32_service.dart';
+import 'services/notification_service.dart';
+import 'helpers/air_quality_notification_helper.dart';
 
 void main() async {
   debugPrint('main: App startup START');
@@ -29,33 +30,43 @@ void main() async {
   );
   debugPrint('main: Firebase initialized');
 
-  debugPrint('Initializing notification services...');
+  // FIXED: Initialize notification services only once
+  debugPrint('main: Initializing notification services...');
   await NotificationService().init();
   await AirQualityNotificationHelper().initialize();
-  debugPrint('Notification services initialized');
-  
+  debugPrint('main: Notification services initialized');
 
   runApp(
     MultiProvider(
       providers: [
-        // Provide singleton services first as they are direct dependencies
+        // === SINGLETON SERVICES ===
+        // These are direct services without dependencies on other providers
+        
         Provider<FirebaseService>(
           create: (context) {
             debugPrint('main: Creating FirebaseService...');
             return FirebaseService();
           },
         ),
+        
         Provider<ESP32Service>(
           create: (context) {
             debugPrint('main: Creating ESP32Service...');
             return ESP32Service();
           },
         ),
-        // NotificationService is already initialized as a singleton in main.dart.
-        // If other parts of the app need to `Provider.of` it, add it here:
-        // Provider<NotificationService>(create: (_) => NotificationService()),
+        
+        Provider<NotificationService>(
+          create: (context) {
+            debugPrint('main: Providing NotificationService singleton...');
+            return NotificationService(); // Returns the singleton instance
+          },
+        ),
 
-        // SettingsProvider must be created before AirQualityProvider (dependency)
+        // === CHANGE NOTIFIER PROVIDERS ===
+        // These providers manage state and notify listeners
+        
+        // SettingsProvider - No dependencies, load first
         ChangeNotifierProvider<SettingsProvider>(
           create: (context) {
             debugPrint('main: Creating SettingsProvider...');
@@ -64,52 +75,68 @@ void main() async {
           lazy: false, // Load settings immediately
         ),
 
-        // AirQualityProvider depends on SettingsProvider, FirebaseService, ESP32Service, NotificationService
-        // And now, DeviceProvider will get a reference to AirQualityProvider
+        // AirQualityProvider - Depends on SettingsProvider + Services
         ChangeNotifierProxyProvider<SettingsProvider, AirQualityProvider>(
           create: (context) {
-            debugPrint('main: Creating AirQualityProvider, injecting dependencies...');
+            debugPrint('main: Creating AirQualityProvider with dependencies...');
+            final settingsProvider = Provider.of<SettingsProvider>(context, listen: false);
+            final firebaseService = Provider.of<FirebaseService>(context, listen: false);
+            final esp32Service = Provider.of<ESP32Service>(context, listen: false);
+            final notificationService = Provider.of<NotificationService>(context, listen: false);
+            
             return AirQualityProvider(
-              Provider.of<SettingsProvider>(context, listen: false),
-              Provider.of<FirebaseService>(context, listen: false),
-              Provider.of<ESP32Service>(context, listen: false),
-              NotificationService(), 
+              settingsProvider,
+              firebaseService,
+              esp32Service,
+              notificationService,
             );
           },
-          update: (context, settingsProvider, airQualityProvider) {
-            return airQualityProvider!;
+          update: (context, settingsProvider, previousAirQualityProvider) {
+            // Return the existing provider - it already listens to SettingsProvider
+            debugPrint('main: SettingsProvider updated, maintaining AirQualityProvider...');
+            return previousAirQualityProvider!;
           },
           lazy: false,
         ),
 
-        // DeviceProvider depends on ESP32Service, FirebaseService, AND AirQualityProvider
+        // DeviceProvider - Depends on Services only (simplified dependency)
         ChangeNotifierProvider<DeviceProvider>(
           create: (context) {
             debugPrint('main: Creating DeviceProvider...');
-            // FIX: Pass ESP32Service, FirebaseService, AND AirQualityProvider to DeviceProvider
+            final esp32Service = Provider.of<ESP32Service>(context, listen: false);
+            final firebaseService = Provider.of<FirebaseService>(context, listen: false);
+            
             return DeviceProvider(
-              Provider.of<ESP32Service>(context, listen: false),
-              Provider.of<FirebaseService>(context, listen: false),
-              // FIX: Get AirQualityProvider instance. Use ProxyProvider's child context if available,
-              // or ensure AirQualityProvider is created before DeviceProvider in the list for direct access.
-              // Here, AirQualityProvider is a ProxyProvider, so it's created *after* SettingsProvider.
-              // DeviceProvider is separate. We can't use Provider.of directly *on its creation*
-              // if AQProvider might not be ready. The best way is to set this up as a listener chain.
-              // Reverting to the old structure and fixing the listener hook directly in DeviceProvider's constructor.
-              // If AirQualityProvider is needed in DeviceProvider, DeviceProvider also needs to be a ProxyProvider.
-              // This chain is getting too complex for direct constructor injection like this.
-
-              // ALTERNATIVE FIX: Pass a callback for setActiveDevice to DeviceProvider, or rely on UI
-              // to bridge the connection. Given the complexity, let's simplify main.dart and push
-              // the bridge logic back to a central UI point (like HomeScreen) as a listener.
-              // Removing AirQualityProvider from DeviceProvider constructor.
+              esp32Service,
+              firebaseService,
+              // Note: If DeviceProvider needs to communicate with AirQualityProvider,
+              // this should be handled through UI callbacks or a separate coordination layer
+              // rather than direct dependency injection to avoid circular dependencies
             );
           },
           lazy: false,
         ),
       ],
-      child: const AirQualityApp(), // Your root app widget
+      child: const AirQualityApp(),
     ),
   );
-  debugPrint('main: runApp finished');
+  debugPrint('main: runApp completed');
+}
+
+// Optional: Helper class to coordinate between providers if needed
+// This can be used in UI widgets to bridge communication between providers
+class ProviderCoordinator {
+  static void connectDeviceToAirQuality(
+    BuildContext context, 
+    String deviceId, 
+    String? macAddress,
+  ) {
+    final airQualityProvider = Provider.of<AirQualityProvider>(context, listen: false);
+    airQualityProvider.setActiveDevice(deviceId, macAddress);
+  }
+  
+  static void clearActiveDevice(BuildContext context) {
+    final airQualityProvider = Provider.of<AirQualityProvider>(context, listen: false);
+    airQualityProvider.clearActiveDevice();
+  }
 }
