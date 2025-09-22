@@ -185,8 +185,8 @@ class AirQualityData {
 
     return AirQualityData(
       id: _parseString(json['id']) ?? const Uuid().v4(),
-      rs: _parseDouble(json['Rs'], fieldName: 'Rs'),
-      r0: _parseDouble(json['R0'], defaultValue: 1.0, fieldName: 'R0'), // Default to 1.0 to avoid division by zero
+      rs: _parseDouble(json['rs'], fieldName: 'rs'), // Changed from 'Rs' to 'rs'
+      r0: _parseDouble(json['r0'], defaultValue: 10000.0, fieldName: 'r0'), // Changed from 'R0' to 'r0', default to reasonable R0 value
 
       ppm: json['ppm'] != null ? _parseDouble(json['ppm'], fieldName: 'ppm') : null,
       overallStatus: _parseString(json['status'], fieldName: 'status'),
@@ -216,8 +216,8 @@ class AirQualityData {
 
     return {
       'id': id,
-      'Rs': rs,
-      'R0': r0,
+      'rs': rs, // Changed from 'Rs' to 'rs' to match Firebase format
+      'r0': r0, // Changed from 'R0' to 'r0' to match Firebase format
       if (ppm != null && !ppm!.isNaN && !ppm!.isInfinite) 'ppm': ppm,
       if (overallStatus != null && overallStatus!.isNotEmpty) 'status': overallStatus,
       if (recommendation != null && recommendation!.isNotEmpty) 'recommendation': recommendation,
