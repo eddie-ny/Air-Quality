@@ -1,7 +1,8 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:flutter/material.dart'; // Needed for Color
+import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart'; // For debugPrint
 import 'package:timezone/data/latest.dart' as tz_data;
-// Import debugPrint
+import 'package:permission_handler/permission_handler.dart'; // Add this dependency
 
 class NotificationService {
   static final NotificationService _instance = NotificationService._internal();
@@ -15,17 +16,24 @@ class NotificationService {
   final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
       FlutterLocalNotificationsPlugin();
 
-  Future<void> init() async {
-    debugPrint('NotificationService: init START'); // Added Print
-    // Initialize timezone (Needed for scheduled notifications, which you don't use yet, but good practice)
-    tz_data.initializeTimeZones();
-    debugPrint('NotificationService: Timezones initialized.'); // Added Print
+  bool _isInitialized = false;
 
+  Future<void> init() async {
+    debugPrint('NotificationService: init START');
+    
+    if (_isInitialized) {
+      debugPrint('NotificationService: Already initialized, skipping');
+      return;
+    }
+    
+    // Initialize timezone
+    tz_data.initializeTimeZones();
+    debugPrint('NotificationService: Timezones initialized.');
 
     // Android initialization
     const AndroidInitializationSettings initializationSettingsAndroid =
         AndroidInitializationSettings('@mipmap/ic_launcher');
-    debugPrint('NotificationService: Android initialization settings created.'); // Added Print
+    debugPrint('NotificationService: Android initialization settings created.');
 
     // iOS initialization
     const DarwinInitializationSettings initializationSettingsIOS =
@@ -34,160 +42,266 @@ class NotificationService {
       requestBadgePermission: true,
       requestSoundPermission: true,
     );
-     debugPrint('NotificationService: iOS initialization settings created (requesting permissions).'); // Added Print
-
+    debugPrint('NotificationService: iOS initialization settings created.');
 
     // Combine platform settings
     const InitializationSettings initializationSettings = InitializationSettings(
       android: initializationSettingsAndroid,
       iOS: initializationSettingsIOS,
-      macOS: initializationSettingsIOS, // Use same settings for macOS
+      macOS: initializationSettingsIOS,
     );
-     debugPrint('NotificationService: Combined platform initialization settings.'); // Added Print
-
+    debugPrint('NotificationService: Combined platform initialization settings.');
 
     // Initialize the plugin
-    await flutterLocalNotificationsPlugin.initialize(
+    final bool? initialized = await flutterLocalNotificationsPlugin.initialize(
       initializationSettings,
       onDidReceiveNotificationResponse: (NotificationResponse response) {
-        debugPrint('NotificationService: Notification clicked: ${response.payload}'); // Added Print
-        // You can add navigation logic here if needed based on the payload
+        debugPrint('NotificationService: Notification clicked: ${response.payload}');
+        // Add navigation logic here if needed
       },
-      // Optional: onDidReceiveBackgroundNotificationResponse for background tasks
-      // onDidReceiveBackgroundNotificationResponse: myBackgroundNotificationResponse,
     );
-     debugPrint('NotificationService: Initialized flutter_local_notifications plugin.');
-     debugPrint('NotificationService: init END'); // Added Print
 
+    if (initialized == true) {
+      debugPrint('NotificationService: Plugin initialized successfully');
+      
+      // Create notification channels for Android
+      await _createNotificationChannels();
+      
+      // Request permissions
+      await _requestPermissions();
+      
+      _isInitialized = true;
+      debugPrint('NotificationService: init END - SUCCESS');
+    } else {
+      debugPrint('NotificationService: Plugin initialization FAILED');
+    }
   }
 
-  // --- Modified showNotification method to accept playSound and vibrate settings ---
+  // Create notification channels for Android
+  Future<void> _createNotificationChannels() async {
+    debugPrint('NotificationService: Creating notification channels...');
+
+    // Danger channel
+    const AndroidNotificationChannel dangerChannel = AndroidNotificationChannel(
+      'danger_channel',
+      'Danger Alerts',
+      description: 'Notifications for dangerous gas levels',
+      importance: Importance.max,
+      playSound: true,
+      enableVibration: true,
+      showBadge: true,
+    );
+
+    // Warning channel
+    const AndroidNotificationChannel warningChannel = AndroidNotificationChannel(
+      'warning_channel',
+      'Warning Alerts',
+      description: 'Notifications for elevated gas levels',
+      importance: Importance.high,
+      playSound: true,
+      enableVibration: true,
+      showBadge: true,
+    );
+
+    // Info channel
+    const AndroidNotificationChannel infoChannel = AndroidNotificationChannel(
+      'info_channel',
+      'Information',
+      description: 'General information notifications',
+      importance: Importance.defaultImportance,
+      playSound: true,
+      enableVibration: true,
+      showBadge: true,
+    );
+
+    // Create the channels
+    await flutterLocalNotificationsPlugin
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+        ?.createNotificationChannel(dangerChannel);
+    
+    await flutterLocalNotificationsPlugin
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+        ?.createNotificationChannel(warningChannel);
+    
+    await flutterLocalNotificationsPlugin
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+        ?.createNotificationChannel(infoChannel);
+
+    debugPrint('NotificationService: Notification channels created');
+  }
+
+  // Request notification permissions
+  Future<bool> _requestPermissions() async {
+    debugPrint('NotificationService: Requesting permissions...');
+
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      // For Android 13+ (API 33+), request notification permission
+      final status = await Permission.notification.request();
+      debugPrint('NotificationService: Android notification permission: $status');
+      return status.isGranted;
+    } else if (defaultTargetPlatform == TargetPlatform.iOS) {
+      // iOS permissions are requested during initialization
+      final bool? result = await flutterLocalNotificationsPlugin
+          .resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>()
+          ?.requestPermissions(
+            alert: true,
+            badge: true,
+            sound: true,
+          );
+      debugPrint('NotificationService: iOS permissions granted: $result');
+      return result ?? false;
+    }
+    
+    return true; // Default to true for other platforms
+  }
+
+  // Check if notifications are enabled
+  Future<bool> areNotificationsEnabled() async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      final status = await Permission.notification.status;
+      return status.isGranted;
+    } else if (defaultTargetPlatform == TargetPlatform.iOS) {
+      // You can check iOS notification settings if needed
+      return true; // Simplified for now
+    }
+    return true;
+  }
+
+  // Show a test notification
+  Future<void> showTestNotification() async {
+    debugPrint('NotificationService: Showing test notification');
+    await showNotification(
+      title: "Test Notification",
+      body: "This is a test to verify notifications are working!",
+      type: NotificationType.info,
+      payload: "test_notification",
+    );
+  }
+
   Future<void> showNotification({
     required String title,
     required String body,
     required NotificationType type,
     String? payload,
-    // --- New parameters for sound and vibration settings ---
     bool playSound = true,
     bool vibrate = true,
-    // --- End New parameters ---
   }) async {
-    debugPrint('NotificationService: showNotification called'); // Added Print
-    debugPrint('NotificationService:   Title: $title, Body: $body'); // Added Print
-    debugPrint('NotificationService:   Type: $type, playSound: $playSound, vibrate: $vibrate'); // Added Print
+    if (!_isInitialized) {
+      debugPrint('NotificationService: Not initialized, calling init()');
+      await init();
+    }
 
+    debugPrint('NotificationService: showNotification called');
+    debugPrint('NotificationService:   Title: $title, Body: $body');
+    debugPrint('NotificationService:   Type: $type, playSound: $playSound, vibrate: $vibrate');
+
+    // Check if notifications are enabled
+    final notificationsEnabled = await areNotificationsEnabled();
+    if (!notificationsEnabled) {
+      debugPrint('NotificationService: Notifications are not enabled by user');
+      return;
+    }
 
     AndroidNotificationDetails androidDetails;
-    DarwinNotificationDetails iosDetails; // Use for both iOS and macOS
-
-    // --- Configure platform-specific details based on type and settings ---
+    DarwinNotificationDetails iosDetails;
 
     switch (type) {
       case NotificationType.danger:
-        debugPrint('NotificationService: showNotification - Type is Danger'); // Added Print
-        // Android details for Danger channel
+        debugPrint('NotificationService: Creating DANGER notification');
         androidDetails = AndroidNotificationDetails(
-          'danger_channel', // Channel ID
-          'Danger Alerts', // Channel name
+          'danger_channel',
+          'Danger Alerts',
           channelDescription: 'Notifications for dangerous gas levels',
-          importance: Importance.max, // High importance usually enables sound/vibration
-          priority: Priority.high, // High priority
-          color: const Color(0xFFF44336), // Red color
-          playSound: playSound, // Use the playSound setting
-          // vibrationPattern: vibrate ? Int64List.fromList([0, 250, 250, 250]) : null, // Optional custom pattern if vibrate is true
-          enableVibration: vibrate, // Use the vibrate setting
+          importance: Importance.max,
+          priority: Priority.high,
+          color: const Color(0xFFF44336), // Red
+          playSound: playSound,
+          enableVibration: vibrate,
+          icon: '@mipmap/ic_launcher',
+          largeIcon: const DrawableResourceAndroidBitmap('@mipmap/ic_launcher'),
         );
-         debugPrint('NotificationService: showNotification - Android Danger details created.'); // Added Print
 
-        // iOS/macOS details for Danger
         iosDetails = DarwinNotificationDetails(
           presentAlert: true,
           presentBadge: true,
-          presentSound: playSound, // Use the playSound setting
-          // sound: DarwinNotificationSound('custom_alarm.aiff'), // Optional custom sound file name if playSound is true
+          presentSound: playSound,
+          interruptionLevel: InterruptionLevel.critical, // iOS 15+
         );
-         debugPrint('NotificationService: showNotification - iOS/macOS Danger details created.'); // Added Print
-
         break;
 
       case NotificationType.warning:
-         debugPrint('NotificationService: showNotification - Type is Warning'); // Added Print
-        // Android details for Warning channel
+        debugPrint('NotificationService: Creating WARNING notification');
         androidDetails = AndroidNotificationDetails(
-          'warning_channel', // Channel ID
-          'Warning Alerts', // Channel name
+          'warning_channel',
+          'Warning Alerts',
           channelDescription: 'Notifications for elevated gas levels',
-          importance: Importance.high, // High importance
-          priority: Priority.high, // High priority
-          color: const Color(0xFFFFC107), // Amber color
-          playSound: playSound, // Use the playSound setting
-          // vibrationPattern: vibrate ? Int64List.fromList([0, 250, 250, 250]) : null, // Optional custom pattern if vibrate is true
-          enableVibration: vibrate, // Use the vibrate setting
+          importance: Importance.high,
+          priority: Priority.high,
+          color: const Color(0xFFFFC107), // Amber
+          playSound: playSound,
+          enableVibration: vibrate,
+          icon: '@mipmap/ic_launcher',
+          largeIcon: const DrawableResourceAndroidBitmap('@mipmap/ic_launcher'),
         );
-         debugPrint('NotificationService: showNotification - Android Warning details created.'); // Added Print
 
-        // iOS/macOS details for Warning
         iosDetails = DarwinNotificationDetails(
           presentAlert: true,
           presentBadge: true,
-          presentSound: playSound, // Use the playSound setting
+          presentSound: playSound,
+          interruptionLevel: InterruptionLevel.active,
         );
-         debugPrint('NotificationService: showNotification - iOS/macOS Warning details created.'); // Added Print
-
         break;
 
       case NotificationType.info:
-         debugPrint('NotificationService: showNotification - Type is Info/General'); // Added Print
-        // Android details for Info channel
+        debugPrint('NotificationService: Creating INFO notification');
         androidDetails = AndroidNotificationDetails(
-          'info_channel', // Channel ID
-          'Information', // Channel name
+          'info_channel',
+          'Information',
           channelDescription: 'General information notifications',
-          importance: Importance.defaultImportance, // Default importance
-          priority: Priority.defaultPriority, // Default priority
-          color: const Color(0xFF2196F3), // Blue color
-          playSound: playSound, // Use the playSound setting
-          enableVibration: vibrate, // Use the vibrate setting
+          importance: Importance.defaultImportance,
+          priority: Priority.defaultPriority,
+          color: const Color(0xFF2196F3), // Blue
+          playSound: playSound,
+          enableVibration: vibrate,
+          icon: '@mipmap/ic_launcher',
+          largeIcon: const DrawableResourceAndroidBitmap('@mipmap/ic_launcher'),
         );
-         debugPrint('NotificationService: showNotification - Android Info details created.'); // Added Print
 
-        // iOS/macOS details for Info
         iosDetails = DarwinNotificationDetails(
           presentAlert: true,
           presentBadge: true,
-          presentSound: playSound, // Use the playSound setting
+          presentSound: playSound,
+          interruptionLevel: InterruptionLevel.passive,
         );
-         debugPrint('NotificationService: showNotification - iOS/macOS Info details created.'); // Added Print
-
         break;
     }
 
-    // --- Combine platform-specific details ---
-    NotificationDetails platformDetails = NotificationDetails(
+    final NotificationDetails platformDetails = NotificationDetails(
       android: androidDetails,
-      iOS: iosDetails, // Apply to both iOS
-      macOS: iosDetails, // and macOS
-      // Add details for Linux and Windows if supported and needed
-      // linux: LinuxNotificationDetails(...),
-      // windows: WindowsNotificationDetails(...),
+      iOS: iosDetails,
+      macOS: iosDetails,
     );
-     debugPrint('NotificationService: showNotification - Combined platform details.');
 
+    try {
+      await flutterLocalNotificationsPlugin.show(
+        DateTime.now().millisecondsSinceEpoch.remainder(100000), // Unique ID
+        title,
+        body,
+        platformDetails,
+        payload: payload,
+      );
+      debugPrint('NotificationService: Notification sent successfully');
+    } catch (e) {
+      debugPrint('NotificationService: Error sending notification: $e');
+    }
+  }
 
-    // --- Show the notification ---
-    await flutterLocalNotificationsPlugin.show(
-      0, // Notification ID (use unique IDs if you show multiple notifications simultaneously)
-      title,
-      body,
-      platformDetails,
-      payload: payload,
-    );
-     debugPrint('NotificationService: showNotification - Notification show request sent.');
-
+  // Method to open app notification settings
+  Future<void> openNotificationSettings() async {
+    await openAppSettings();
   }
 }
 
-// Keep the enum definition
 enum NotificationType {
   danger,
   warning,
