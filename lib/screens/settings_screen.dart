@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/settings_provider.dart';
+import '../providers/air_quality_provider.dart';
 import '../models/user_settings.dart';
-import '../services/firebase_service.dart'; // Import FirebaseService
-import 'package:firebase_auth/firebase_auth.dart'; // Import FirebaseAuthException
+import '../services/firebase_service.dart';
+import '../services/notification_service.dart'; // Add this import
+import 'package:firebase_auth/firebase_auth.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({Key? key}) : super(key: key);
 
-  // Helper method to show an AlertDialog (reused/adapted from auth screens)
+  // Helper method to show an AlertDialog
   void _showAlertDialog(BuildContext context, String title, String message) {
     showDialog(
       context: context,
@@ -19,7 +21,7 @@ class SettingsScreen extends StatelessWidget {
           actions: <Widget>[
             TextButton(
               onPressed: () {
-                Navigator.of(context).pop(); // Dismiss the dialog
+                Navigator.of(context).pop();
               },
               child: const Text('OK'),
             ),
@@ -27,6 +29,71 @@ class SettingsScreen extends StatelessWidget {
         );
       },
     );
+  }
+
+  // Method to test notifications
+  Future<void> _testNotification(BuildContext context) async {
+    try {
+      await NotificationService().showTestNotification();
+      
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Test notification sent! Check your notification panel.'),
+          backgroundColor: Colors.green,
+          duration: Duration(seconds: 3),
+        ),
+      );
+    } catch (e) {
+      _showAlertDialog(
+        context,
+        'Notification Test Failed',
+        'Error: $e\n\nMake sure notifications are enabled in your device settings.',
+      );
+    }
+  }
+
+  // Method to check and request notification permissions
+  Future<void> _checkNotificationPermissions(BuildContext context) async {
+    final notificationService = NotificationService();
+    
+    // Initialize the service if not already done
+    await notificationService.init();
+    
+    // Check if notifications are enabled
+    final enabled = await notificationService.areNotificationsEnabled();
+    
+    if (enabled) {
+      _showAlertDialog(
+        context,
+        'Notifications Enabled',
+        'Notifications are properly enabled for this app.',
+      );
+    } else {
+      showDialog(
+        context: context,
+        builder: (BuildContext context) {
+          return AlertDialog(
+            title: const Text('Notifications Disabled'),
+            content: const Text(
+              'Notifications are currently disabled. Would you like to open the app settings to enable them?',
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () async {
+                  Navigator.of(context).pop();
+                  await notificationService.openNotificationSettings();
+                },
+                child: const Text('Open Settings'),
+              ),
+            ],
+          );
+        },
+      );
+    }
   }
 
   // Method to handle logout confirmation and process
@@ -39,35 +106,94 @@ class SettingsScreen extends StatelessWidget {
           content: const Text('Are you sure you want to log out?'),
           actions: <Widget>[
             TextButton(
-              onPressed: () => Navigator.of(context).pop(false), // User cancels
+              onPressed: () => Navigator.of(context).pop(false),
               child: const Text('Cancel'),
             ),
             TextButton(
-              onPressed: () => Navigator.of(context).pop(true), // User confirms
+              onPressed: () => Navigator.of(context).pop(true),
               child: const Text('Logout'),
             ),
           ],
         );
       },
-    ) ?? false; // Default to false if dialog is dismissed
+    ) ?? false;
 
     if (confirm) {
       try {
         final firebaseService = Provider.of<FirebaseService>(context, listen: false);
-        await firebaseService.signOut(); // Call Firebase signOut method
+        await firebaseService.signOut();
 
-        // On successful logout, navigate back to the landing or login page
-        // pushNamedAndRemoveUntil clears the entire navigation stack
-        // so the user cannot go back to the authenticated sections.
         Navigator.of(context).pushNamedAndRemoveUntil('/landing', (route) => false);
-        // Or if you want to go directly to login:
-        // Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
       } on FirebaseAuthException catch (e) {
-        // Handle specific Firebase Auth errors during logout (less common here)
         _showAlertDialog(context, 'Logout Failed', 'An error occurred during logout: ${e.message}');
       } catch (e) {
-        // Handle any other unexpected errors during logout
         _showAlertDialog(context, 'Logout Error', 'Failed to log out: $e');
+      }
+    }
+  }
+
+  // Method to handle removing stored device
+  Future<void> _confirmAndRemoveStoredDevice(BuildContext context) async {
+    final airQualityProvider = Provider.of<AirQualityProvider>(context, listen: false);
+    
+    if (airQualityProvider.activeDeviceId == null) {
+      _showAlertDialog(context, 'No Device Found', 'There is no stored device to remove.');
+      return;
+    }
+
+    final bool confirm = await showDialog(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: const Text('Remove Stored Device'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Are you sure you want to remove the stored device?'),
+              const SizedBox(height: 8),
+              Text(
+                'Device ID: ${airQualityProvider.activeDeviceId}',
+                style: const TextStyle(fontWeight: FontWeight.w500),
+              ),
+              if (airQualityProvider.activeMacAddress != null)
+                Text(
+                  'MAC: ${airQualityProvider.activeMacAddress}',
+                  style: const TextStyle(fontWeight: FontWeight.w500),
+                ),
+              const SizedBox(height: 8),
+              const Text(
+                'This will clear the device from storage and you will need to reconnect to it manually.',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+            ],
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Remove', style: TextStyle(color: Colors.red)),
+            ),
+          ],
+        );
+      },
+    ) ?? false;
+
+    if (confirm) {
+      try {
+        await airQualityProvider.clearActiveDevice();
+        
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Stored device removed successfully'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      } catch (e) {
+        _showAlertDialog(context, 'Error', 'Failed to remove stored device: $e');
       }
     }
   }
@@ -78,13 +204,13 @@ class SettingsScreen extends StatelessWidget {
       appBar: AppBar(
         title: const Text('Settings'),
       ),
-      body: Consumer<SettingsProvider>(
-        builder: (context, provider, child) {
-          if (provider.isLoading) {
+      body: Consumer2<SettingsProvider, AirQualityProvider>(
+        builder: (context, settingsProvider, airQualityProvider, child) {
+          if (settingsProvider.isLoading) {
             return const Center(child: CircularProgressIndicator());
           }
           
-          final settings = provider.settings;
+          final settings = settingsProvider.settings;
           
           return ListView(
             children: [
@@ -94,7 +220,7 @@ class SettingsScreen extends StatelessWidget {
                 subtitle: const Text('Receive alerts when gas levels are dangerous'),
                 value: settings.notificationsEnabled,
                 onChanged: (value) {
-                  provider.updateNotificationsEnabled(value);
+                  settingsProvider.updateNotificationsEnabled(value);
                   
                   if (!value) {
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -115,13 +241,28 @@ class SettingsScreen extends StatelessWidget {
                   title: const Text('Sound Alerts'),
                   subtitle: const Text('Play sound when alerts are triggered'),
                   value: settings.soundEnabled,
-                  onChanged: (value) => provider.updateSoundEnabled(value),
+                  onChanged: (value) => settingsProvider.updateSoundEnabled(value),
                 ),
                 SwitchListTile(
                   title: const Text('Vibration'),
                   subtitle: const Text('Vibrate when alerts are triggered'),
                   value: settings.vibrationEnabled,
-                  onChanged: (value) => provider.updateVibrationEnabled(value),
+                  onChanged: (value) => settingsProvider.updateVibrationEnabled(value),
+                ),
+                
+                // Notification testing section
+                const Divider(),
+                ListTile(
+                  title: const Text('Test Notification'),
+                  subtitle: const Text('Send a test notification to verify it\'s working'),
+                  trailing: const Icon(Icons.notification_add),
+                  onTap: () => _testNotification(context),
+                ),
+                ListTile(
+                  title: const Text('Check Notification Permissions'),
+                  subtitle: const Text('Verify notification permissions are enabled'),
+                  trailing: const Icon(Icons.settings),
+                  onTap: () => _checkNotificationPermissions(context),
                 ),
               ],
               
@@ -136,7 +277,7 @@ class SettingsScreen extends StatelessWidget {
                   subtitle: Text('Get alerts when ${entry.key} levels are dangerous'),
                   value: entry.value,
                   onChanged: (value) {
-                    provider.updateGasAlert(entry.key, value);
+                    settingsProvider.updateGasAlert(entry.key, value);
                     
                     if (!value) {
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -161,8 +302,46 @@ class SettingsScreen extends StatelessWidget {
                 title: const Text('Temperature Unit'),
                 subtitle: Text(settings.temperatureUnit),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () => _showTemperatureUnitDialog(context, provider, settings),
+                onTap: () => _showTemperatureUnitDialog(context, settingsProvider, settings),
               ),
+              
+              const Divider(),
+              
+              const _SectionHeader(title: 'Device Management'),
+              
+              // Current device info
+              if (airQualityProvider.activeDeviceId != null) ...[
+                ListTile(
+                  title: const Text('Current Device'),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('ID: ${airQualityProvider.activeDeviceId}'),
+                      if (airQualityProvider.activeMacAddress != null)
+                        Text('MAC: ${airQualityProvider.activeMacAddress}'),
+                    ],
+                  ),
+                  isThreeLine: airQualityProvider.activeMacAddress != null,
+                  trailing: const Icon(Icons.device_hub),
+                ),
+                
+                // Remove stored device option
+                ListTile(
+                  title: const Text(
+                    'Remove Stored Device',
+                    style: TextStyle(color: Colors.red),
+                  ),
+                  subtitle: const Text('Clear the currently stored device from memory'),
+                  trailing: const Icon(Icons.delete_outline, color: Colors.red),
+                  onTap: () => _confirmAndRemoveStoredDevice(context),
+                ),
+              ] else ...[
+                const ListTile(
+                  title: Text('Current Device'),
+                  subtitle: Text('No device currently stored'),
+                  trailing: Icon(Icons.device_unknown),
+                ),
+              ],
               
               const Divider(),
               
@@ -173,7 +352,7 @@ class SettingsScreen extends StatelessWidget {
                 title: const Text('Data Retention Period'),
                 subtitle: Text('${settings.dataRetentionDays} days'),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () => _showDataRetentionDialog(context, provider, settings),
+                onTap: () => _showDataRetentionDialog(context, settingsProvider, settings),
               ),
               
               // Refresh interval setting
@@ -181,7 +360,7 @@ class SettingsScreen extends StatelessWidget {
                 title: const Text('Refresh Interval'),
                 subtitle: Text('${settings.refreshInterval} seconds'),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () => _showRefreshIntervalDialog(context, provider, settings),
+                onTap: () => _showRefreshIntervalDialog(context, settingsProvider, settings),
               ),
               
               const Divider(),
@@ -200,17 +379,17 @@ class SettingsScreen extends StatelessWidget {
                 onTap: () => _showAboutDialog(context),
               ),
 
-              // --- Logout Button (New) ---
+              // Logout Button
               const Divider(),
               ListTile(
                 title: const Text(
                   'Logout',
-                  style: TextStyle(color: Colors.red), // Style the logout text
+                  style: TextStyle(color: Colors.red),
                 ),
-                trailing: const Icon(Icons.logout, color: Colors.red), // Logout icon
-                onTap: () => _confirmAndLogout(context), // Call the logout method
+                trailing: const Icon(Icons.logout, color: Colors.red),
+                onTap: () => _confirmAndLogout(context),
               ),
-              const SizedBox(height: 20), // Add some bottom padding
+              const SizedBox(height: 20),
             ],
           );
         },
