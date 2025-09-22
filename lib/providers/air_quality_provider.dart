@@ -1,292 +1,260 @@
+// lib/providers/air_quality_provider.dart
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:firebase_database/firebase_database.dart';
 import '../models/air_quality_data.dart';
-import '../services/firebase_service.dart';
-import '../services/esp32_service.dart';
-import '../services/notification_service.dart';
-import '../providers/settings_provider.dart';
-import '../constants/gas_thresholds.dart';
+import '../utils/gas_thresholds.dart';
+import 'settings_provider.dart';
 
-class AirQualityProvider with ChangeNotifier {
-  final FirebaseService _firebaseService;
-  final ESP32Service _esp32Service;
-  final NotificationService _notificationService;
-  final SettingsProvider _settingsProvider;
+class AirQualityProvider extends ChangeNotifier {
+  final FirebaseDatabase _database = FirebaseDatabase.instance;
 
-  AirQualityData? _currentData;
-  List<AirQualityData> _historyData = [];
-  bool _isLoading = false;
-  String _error = '';
+  DatabaseReference? _deviceRef;
+  StreamSubscription<DatabaseEvent>? _dataSubscription;
+
+  String? activeDeviceId;
+  AirQualityData? currentData;
+  List<AirQualityData> historyData = [];
+
+  bool isLoading = false;
+  String error = '';
+
   Timer? _refreshTimer;
-  StreamSubscription<AirQualityData?>? _firebaseRawDataSubscription;
-  String? _activeDeviceId;
 
-  AirQualityData? get currentData => _currentData;
-  List<AirQualityData> get historyData => _historyData;
-  bool get isLoading => _isLoading;
-  String get error => _error;
-  String? get activeDeviceId => _activeDeviceId;
+  final SettingsProvider settingsProvider;
 
-  AirQualityProvider(
-    this._settingsProvider,
-    this._firebaseService,
-    this._esp32Service,
-    this._notificationService,
-  ) {
-    debugPrint('AQProvider: Initializing AirQualityProvider with all dependencies.');
-    _settingsProvider.addListener(_onSettingsChanged);
-    _onSettingsChanged();
+  AirQualityProvider({required this.settingsProvider}) {
+    // Listen for refresh interval changes from settings
+    settingsProvider.addListener(_applyRefreshInterval);
+    _applyRefreshInterval();
   }
 
-  void setActiveDevice(String? deviceId) {
-    if (_activeDeviceId == deviceId) {
-      debugPrint('AQProvider: setActiveDevice: Device already active or null. No change.');
-      return;
-    }
-
-    _activeDeviceId = deviceId;
-    _currentData = null;
-    _historyData = [];
-    _error = '';
-    notifyListeners();
-
-    debugPrint('AQProvider: Active device set to: $activeDeviceId');
-
-    if (deviceId != null) {
-      _startFirebaseRawDataListener();
-      _startFirebaseRawDataRefreshTimer(); // Now restarts the timer when device is set
-    } else {
-      _firebaseRawDataSubscription?.cancel();
-      _firebaseRawDataSubscription = null;
-      _refreshTimer?.cancel(); // Stop timer if device is cleared
-    }
+  // When device changes
+  void setActiveDevice(String deviceId) {
+    if (activeDeviceId == deviceId) return;
+    activeDeviceId = deviceId;
+    _subscribeToDevice(deviceId);
   }
 
-  void _onSettingsChanged() {
-    debugPrint('AQProvider: Settings changed. Reconfiguring data refresh.');
-    _startFirebaseRawDataRefreshTimer();
-    applyDataRetentionSetting();
-  }
+  void _subscribeToDevice(String deviceId) {
+    _dataSubscription?.cancel();
+    _deviceRef = _database.ref('devices/$deviceId/data');
 
-  void _startFirebaseRawDataRefreshTimer() {
-    debugPrint('AQProvider: _startFirebaseRawDataRefreshTimer START');
-    _refreshTimer?.cancel();
-    debugPrint('AQProvider: Existing Firebase refresh timer cancelled.');
+    // Stream live updates from Firebase
+    _dataSubscription = _deviceRef!
+        .limitToLast(1)
+        .onValue
+        .listen((event) {
+      if (event.snapshot.value == null) return;
+      final Map<dynamic, dynamic> raw =
+          event.snapshot.value as Map<dynamic, dynamic>;
 
-    if (_activeDeviceId == null) {
-      debugPrint('AQProvider: No active device ID. Firebase timer not started.');
-      return;
-    }
+      final firstKey = raw.keys.first;
+      final data = Map<String, dynamic>.from(raw[firstKey]);
 
-    final int refreshIntervalSeconds = _settingsProvider.settings.refreshInterval;
-    debugPrint('AQProvider: Getting refresh interval from settings: $refreshIntervalSeconds seconds.');
-
-    if (refreshIntervalSeconds > 0) {
-      _refreshTimer = Timer.periodic(Duration(seconds: refreshIntervalSeconds), (_) {
-        debugPrint('AQProvider: Firebase raw data refresh timer triggered. Re-ensuring Firebase listener.');
-        _startFirebaseRawDataListener();
-      });
-      debugPrint('AQProvider: New Firebase raw data refresh timer started ($refreshIntervalSeconds seconds interval).');
-    } else {
-      debugPrint('AQProvider: Refresh interval is 0 or less, Firebase timer not started.');
-      _refreshTimer = null;
-    }
-
-    debugPrint('AQProvider: _startFirebaseRawDataRefreshTimer END');
-  }
-
-  void _startFirebaseRawDataListener() {
-    _firebaseRawDataSubscription?.cancel();
-
-    if (_activeDeviceId == null) {
-      debugPrint('AQProvider: No active device ID to listen to Firebase for.');
-      _currentData = null;
-      notifyListeners();
-      return;
-    }
-
-    debugPrint('AQProvider: Starting Firebase RAW data listener for device: $_activeDeviceId.');
-
-    _firebaseRawDataSubscription = _firebaseService
-        .getLatestRawAirQualityDataStream(_activeDeviceId!)
-        .listen((rawFirebaseData) async {
-      if (rawFirebaseData != null) {
-        debugPrint('AQProvider: Firebase RAW data update received for $_activeDeviceId.');
-
-        final num calculatedPpm =
-            GasThresholds.calculatePPM_MQ2_LPG(rawFirebaseData.rs, rawFirebaseData.r0);
-
-        final String overallStatus = GasThresholds.classifyOverallPPMStatus(
-          calculatedPpm.toDouble(),
-          GasThresholds.thresholds['LPG']!['safe']!,
-          GasThresholds.thresholds['LPG']!['warning']!,
-        );
-
-        final String recommendation = GasThresholds.getRecommendation(
-          overallStatus,
-          calculatedPpm.toDouble(),
-          'LPG',
-        );
-
-        final processedData = rawFirebaseData.copyWith(
-          ppm: calculatedPpm.toDouble(),
-          overallStatus: overallStatus,
-          recommendation: recommendation,
-          processedAt: DateTime.now(),
-        );
-
-        _currentData = processedData;
-        _error = '';
-        notifyListeners();
-
-        debugPrint('AQProvider: Firebase RAW data processed to PPM=${processedData.ppm}, Status=${processedData.overallStatus}');
-
-        await _firebaseService.saveProcessedData(processedData, _activeDeviceId!);
-        await _firebaseService.updateLatestProcessedStatus(processedData, _activeDeviceId!);
-
-        _checkAndSendAlerts(processedData);
-      } else {
-        _currentData = null;
-        _error = 'No recent RAW data for this device from Firebase.';
-        notifyListeners();
-        debugPrint('AQProvider: Firebase RAW data update received: No data for $_activeDeviceId.');
-      }
+      _processIncomingData(data);
     }, onError: (e) {
-      _error = 'Error from Firebase RAW data stream: $e';
-      _currentData = null;
+      error = e.toString();
       notifyListeners();
-      debugPrint('AQProvider: Firebase RAW data stream error: $e');
     });
   }
 
-  Future<void> fetchLatestData() async {
-    debugPrint('AQProvider: fetchLatestData called. Ensuring Firebase RAW data listener is active for device: $_activeDeviceId.');
-    _isLoading = true;
-    _error = '';
-    notifyListeners();
-
-    _startFirebaseRawDataListener();
-
-    await Future.delayed(const Duration(milliseconds: 500));
-    _isLoading = false;
-    notifyListeners();
-    debugPrint('AQProvider: fetchLatestData (initial check) complete.');
-  }
-
-  Future<void> fetchHistoryData({int days = 7}) async {
-    debugPrint('AQProvider: fetchHistoryData START - days: $days, device: $_activeDeviceId');
-
-    if (_activeDeviceId == null) {
-      _error = 'No active device selected to fetch history for.';
-      notifyListeners();
-      return;
-    }
-
+  void _processIncomingData(Map<String, dynamic> json) {
     try {
-      _isLoading = true;
-      _error = '';
+      final detectedReadings = _processMultiGasData(json);
+
+      final status =
+          GasThresholds.determineOverallStatus(detectedReadings);
+      final recommendation =
+          GasThresholds.getRecommendation(status, detectedReadings);
+
+      currentData = AirQualityData(
+        timestamp: DateTime.now(),
+        overallStatus: status,
+        recommendation: recommendation,
+        readings: detectedReadings.map(
+          (gas, value) {
+            final thresholds = GasThresholds.thresholds[gas.toUpperCase()];
+            return MapEntry(
+              gas,
+              GasReading(
+                name: gas,
+                value: value,
+                unit: 'ppm',
+                status: GasThresholds.determineStatus(gas, value),
+                safeThreshold: thresholds?['safe'] ?? 0,
+                warningThreshold: thresholds?['warning'] ?? 0,
+                dangerThreshold: thresholds?['danger'] ?? 0,
+              ),
+            );
+          },
+        ),
+      );
       notifyListeners();
-
-      final endDate = DateTime.now();
-      final startDate = endDate.subtract(Duration(days: days));
-
-      final List<AirQualityData> rawHistory =
-          await _firebaseService.getHistoricalRawAirQualityData(_activeDeviceId!, startDate, endDate);
-
-      _historyData = rawHistory.map((rawDataPoint) {
-        final num calculatedPpm =
-            GasThresholds.calculatePPM_MQ2_LPG(rawDataPoint.rs, rawDataPoint.r0);
-        final String overallStatus = GasThresholds.classifyOverallPPMStatus(
-          calculatedPpm.toDouble(),
-          GasThresholds.thresholds['LPG']!['safe']!,
-          GasThresholds.thresholds['LPG']!['warning']!,
-        );
-        final String recommendation =
-            GasThresholds.getRecommendation(overallStatus, calculatedPpm.toDouble(), 'LPG');
-
-        return rawDataPoint.copyWith(
-          ppm: calculatedPpm.toDouble(),
-          overallStatus: overallStatus,
-          recommendation: recommendation,
-          processedAt: DateTime.now(),
-        );
-      }).toList();
-
-      _error = '';
     } catch (e) {
-      debugPrint('AQProvider: fetchHistoryData - CAUGHT ERROR: $e');
-      _error = 'Failed to fetch history data: ${e.toString()}';
-    } finally {
-      _isLoading = false;
+      error = 'Processing error: $e';
       notifyListeners();
-      debugPrint('AQProvider: fetchHistoryData END.');
     }
   }
 
-  void _checkAndSendAlerts(AirQualityData data) {
-    debugPrint('AQProvider: _checkAndSendAlerts START');
+  // Detect supported gases from JSON
+  Map<String, double> _processMultiGasData(Map<String, dynamic> json) {
+    final readings = <String, double>{};
 
-    if (!_settingsProvider.settings.notificationsEnabled) {
-      debugPrint('AQProvider: _checkAndSendAlerts - Notifications are disabled in settings. Skipping alerts.');
-      return;
+    if (json.containsKey('LPG')) {
+      readings['LPG'] = (json['LPG'] as num).toDouble();
+    }
+    if (json.containsKey('CO')) {
+      readings['CO'] = (json['CO'] as num).toDouble();
+    }
+    if (json.containsKey('SMOKE')) {
+      readings['SMOKE'] = (json['SMOKE'] as num).toDouble();
+    }
+    if (json.containsKey('CO2')) {
+      readings['CO2'] = (json['CO2'] as num).toDouble();
+    }
+    if (json.containsKey('NH3')) {
+      readings['NH3'] = (json['NH3'] as num).toDouble();
+    }
+    if (json.containsKey('CH4')) {
+      readings['CH4'] = (json['CH4'] as num).toDouble();
+    }
+    if (json.containsKey('H2S')) {
+      readings['H2S'] = (json['H2S'] as num).toDouble();
+    }
+    if (json.containsKey('O3')) {
+      readings['O3'] = (json['O3'] as num).toDouble();
+    }
+    if (json.containsKey('NO2')) {
+      readings['NO2'] = (json['NO2'] as num).toDouble();
+    }
+    if (json.containsKey('VOC')) {
+      readings['VOC'] = (json['VOC'] as num).toDouble();
+    }
+    if (json.containsKey('SO2')) {
+      readings['SO2'] = (json['SO2'] as num).toDouble();
     }
 
-    if (data.overallStatus == null || data.recommendation == null) {
-      debugPrint('AQProvider: _checkAndSendAlerts - Missing processed data for alerts. Skipping.');
-      return;
-    }
-
-    debugPrint('AQProvider: _checkAndSendAlerts - Notifications enabled. Checking status: ${data.overallStatus}.');
-
-    if (data.overallStatus!.toLowerCase() == 'danger') {
-      _notificationService.showNotification(
-        title: 'Dangerous Air Quality Detected!',
-        body: data.recommendation!,
-        type: NotificationType.danger,
-        payload: 'danger_alert_${data.timestamp.millisecondsSinceEpoch}',
-        playSound: _settingsProvider.settings.soundEnabled,
-        vibrate: _settingsProvider.settings.vibrationEnabled,
-      );
-    } else if (data.overallStatus!.toLowerCase() == 'warning') {
-      _notificationService.showNotification(
-        title: 'Air Quality Warning',
-        body: data.recommendation!,
-        type: NotificationType.warning,
-        payload: 'warning_alert_${data.timestamp.millisecondsSinceEpoch}',
-        playSound: _settingsProvider.settings.soundEnabled,
-        vibrate: _settingsProvider.settings.vibrationEnabled,
-      );
-    } else {
-      debugPrint('AQProvider: _checkAndSendAlerts - Status is safe, no alerts needed.');
-    }
-
-    debugPrint('AQProvider: _checkAndSendAlerts END');
+    return readings;
   }
 
-  Future<void> applyDataRetentionSetting() async {
-    final retentionDays = _settingsProvider.settings.dataRetentionDays;
-    debugPrint('AQProvider: Applying data retention setting. Deleting data older than $retentionDays days.');
+  // Manual fetch for pull-to-refresh or startup
+  Future<void> fetchLatestData() async {
+    if (activeDeviceId == null) return;
+    try {
+      isLoading = true;
+      error = '';
+      notifyListeners();
 
-    if (retentionDays > 0) {
-      try {
-        await _firebaseService.deleteOldData(retentionDays);
-        debugPrint('AQProvider: Old data deleted successfully.');
-      } catch (e) {
-        debugPrint('AQProvider: Failed to delete old data: $e');
-        _error = 'Failed to delete old history data: ${e.toString()}';
+      final snapshot = await _database
+          .ref('devices/$activeDeviceId/data')
+          .limitToLast(1)
+          .get();
+
+      if (!snapshot.exists) {
+        error = 'No data found';
+        isLoading = false;
         notifyListeners();
+        return;
       }
-    } else {
-      debugPrint('AQProvider: Data retention set to 0 or less, skipping data deletion.');
+
+      final Map<dynamic, dynamic> raw =
+          snapshot.value as Map<dynamic, dynamic>;
+      final firstKey = raw.keys.first;
+      final data = Map<String, dynamic>.from(raw[firstKey]);
+
+      _processIncomingData(data);
+
+      isLoading = false;
+      notifyListeners();
+    } catch (e) {
+      error = 'Fetch error: $e';
+      isLoading = false;
+      notifyListeners();
     }
+  }
+
+  // Historical data
+  Future<void> fetchHistoryData() async {
+    if (activeDeviceId == null) return;
+    try {
+      isLoading = true;
+      error = '';
+      notifyListeners();
+
+      final snapshot = await _database
+          .ref('devices/$activeDeviceId/data')
+          .limitToLast(50)
+          .get();
+
+      if (!snapshot.exists) {
+        historyData = [];
+        isLoading = false;
+        notifyListeners();
+        return;
+      }
+
+      final Map<dynamic, dynamic> raw =
+          snapshot.value as Map<dynamic, dynamic>;
+
+      historyData = raw.entries.map((entry) {
+        final data = Map<String, dynamic>.from(entry.value);
+        final detectedReadings = _processMultiGasData(data);
+
+        return AirQualityData(
+          timestamp: DateTime.tryParse(data['timestamp'] ?? '') ??
+              DateTime.now(),
+          overallStatus:
+              GasThresholds.determineOverallStatus(detectedReadings),
+          recommendation:
+              GasThresholds.getRecommendation(
+                  GasThresholds.determineOverallStatus(detectedReadings),
+                  detectedReadings),
+          readings: detectedReadings.map(
+            (gas, value) {
+              final thresholds =
+                  GasThresholds.thresholds[gas.toUpperCase()];
+              return MapEntry(
+                gas,
+                GasReading(
+                  name: gas,
+                  value: value,
+                  unit: 'ppm',
+                  status: GasThresholds.determineStatus(gas, value),
+                  safeThreshold: thresholds?['safe'] ?? 0,
+                  warningThreshold: thresholds?['warning'] ?? 0,
+                  dangerThreshold: thresholds?['danger'] ?? 0,
+                ),
+              );
+            },
+          ),
+        );
+      }).toList()
+        ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+
+      isLoading = false;
+      notifyListeners();
+    } catch (e) {
+      error = 'History fetch error: $e';
+      isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  // Sync refresh interval with settings
+  void _applyRefreshInterval() {
+    _refreshTimer?.cancel();
+
+    final interval = Duration(seconds: settingsProvider.refreshInterval);
+    _refreshTimer =
+        Timer.periodic(interval, (_) => fetchLatestData());
   }
 
   @override
   void dispose() {
-    debugPrint('AQProvider: Disposing AirQualityProvider. Cancelling all subscriptions and removing settings listener.');
     _refreshTimer?.cancel();
-    _firebaseRawDataSubscription?.cancel();
-    _settingsProvider.removeListener(_onSettingsChanged);
+    _dataSubscription?.cancel();
+    settingsProvider.removeListener(_applyRefreshInterval);
     super.dispose();
   }
 }
