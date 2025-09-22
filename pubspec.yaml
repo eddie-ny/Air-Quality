@@ -47,6 +47,8 @@ dependencies:
   google_fonts:
   fl_chart: 
   font_awesome_flutter:
+  workmanager:
+  permission_handler:
 
 dev_dependencies:
   flutter_test:
