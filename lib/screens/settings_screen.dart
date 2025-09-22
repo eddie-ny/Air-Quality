@@ -1,16 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/settings_provider.dart';
-import '../providers/air_quality_provider.dart';
+import '../providers/air_quality_provider.dart'; // Add this import
 import '../models/user_settings.dart';
 import '../services/firebase_service.dart';
-import '../services/notification_service.dart'; // Add this import
 import 'package:firebase_auth/firebase_auth.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({Key? key}) : super(key: key);
 
-  // Helper method to show an AlertDialog
+  // Helper method to show an AlertDialog (reused/adapted from auth screens)
   void _showAlertDialog(BuildContext context, String title, String message) {
     showDialog(
       context: context,
@@ -21,7 +20,7 @@ class SettingsScreen extends StatelessWidget {
           actions: <Widget>[
             TextButton(
               onPressed: () {
-                Navigator.of(context).pop();
+                Navigator.of(context).pop(); // Dismiss the dialog
               },
               child: const Text('OK'),
             ),
@@ -29,71 +28,6 @@ class SettingsScreen extends StatelessWidget {
         );
       },
     );
-  }
-
-  // Method to test notifications
-  Future<void> _testNotification(BuildContext context) async {
-    try {
-      await NotificationService().showTestNotification();
-      
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Test notification sent! Check your notification panel.'),
-          backgroundColor: Colors.green,
-          duration: Duration(seconds: 3),
-        ),
-      );
-    } catch (e) {
-      _showAlertDialog(
-        context,
-        'Notification Test Failed',
-        'Error: $e\n\nMake sure notifications are enabled in your device settings.',
-      );
-    }
-  }
-
-  // Method to check and request notification permissions
-  Future<void> _checkNotificationPermissions(BuildContext context) async {
-    final notificationService = NotificationService();
-    
-    // Initialize the service if not already done
-    await notificationService.init();
-    
-    // Check if notifications are enabled
-    final enabled = await notificationService.areNotificationsEnabled();
-    
-    if (enabled) {
-      _showAlertDialog(
-        context,
-        'Notifications Enabled',
-        'Notifications are properly enabled for this app.',
-      );
-    } else {
-      showDialog(
-        context: context,
-        builder: (BuildContext context) {
-          return AlertDialog(
-            title: const Text('Notifications Disabled'),
-            content: const Text(
-              'Notifications are currently disabled. Would you like to open the app settings to enable them?',
-            ),
-            actions: <Widget>[
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Cancel'),
-              ),
-              TextButton(
-                onPressed: () async {
-                  Navigator.of(context).pop();
-                  await notificationService.openNotificationSettings();
-                },
-                child: const Text('Open Settings'),
-              ),
-            ],
-          );
-        },
-      );
-    }
   }
 
   // Method to handle logout confirmation and process
@@ -106,27 +40,34 @@ class SettingsScreen extends StatelessWidget {
           content: const Text('Are you sure you want to log out?'),
           actions: <Widget>[
             TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
+              onPressed: () => Navigator.of(context).pop(false), // User cancels
               child: const Text('Cancel'),
             ),
             TextButton(
-              onPressed: () => Navigator.of(context).pop(true),
+              onPressed: () => Navigator.of(context).pop(true), // User confirms
               child: const Text('Logout'),
             ),
           ],
         );
       },
-    ) ?? false;
+    ) ?? false; // Default to false if dialog is dismissed
 
     if (confirm) {
       try {
         final firebaseService = Provider.of<FirebaseService>(context, listen: false);
-        await firebaseService.signOut();
+        await firebaseService.signOut(); // Call Firebase signOut method
 
+        // On successful logout, navigate back to the landing or login page
+        // pushNamedAndRemoveUntil clears the entire navigation stack
+        // so the user cannot go back to the authenticated sections.
         Navigator.of(context).pushNamedAndRemoveUntil('/landing', (route) => false);
+        // Or if you want to go directly to login:
+        // Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
       } on FirebaseAuthException catch (e) {
+        // Handle specific Firebase Auth errors during logout (less common here)
         _showAlertDialog(context, 'Logout Failed', 'An error occurred during logout: ${e.message}');
       } catch (e) {
+        // Handle any other unexpected errors during logout
         _showAlertDialog(context, 'Logout Error', 'Failed to log out: $e');
       }
     }
@@ -136,6 +77,7 @@ class SettingsScreen extends StatelessWidget {
   Future<void> _confirmAndRemoveStoredDevice(BuildContext context) async {
     final airQualityProvider = Provider.of<AirQualityProvider>(context, listen: false);
     
+    // Check if there's an active device
     if (airQualityProvider.activeDeviceId == null) {
       _showAlertDialog(context, 'No Device Found', 'There is no stored device to remove.');
       return;
@@ -170,17 +112,17 @@ class SettingsScreen extends StatelessWidget {
           ),
           actions: <Widget>[
             TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
+              onPressed: () => Navigator.of(context).pop(false), // User cancels
               child: const Text('Cancel'),
             ),
             TextButton(
-              onPressed: () => Navigator.of(context).pop(true),
+              onPressed: () => Navigator.of(context).pop(true), // User confirms
               child: const Text('Remove', style: TextStyle(color: Colors.red)),
             ),
           ],
         );
       },
-    ) ?? false;
+    ) ?? false; // Default to false if dialog is dismissed
 
     if (confirm) {
       try {
@@ -248,21 +190,6 @@ class SettingsScreen extends StatelessWidget {
                   subtitle: const Text('Vibrate when alerts are triggered'),
                   value: settings.vibrationEnabled,
                   onChanged: (value) => settingsProvider.updateVibrationEnabled(value),
-                ),
-                
-                // Notification testing section
-                const Divider(),
-                ListTile(
-                  title: const Text('Test Notification'),
-                  subtitle: const Text('Send a test notification to verify it\'s working'),
-                  trailing: const Icon(Icons.notification_add),
-                  onTap: () => _testNotification(context),
-                ),
-                ListTile(
-                  title: const Text('Check Notification Permissions'),
-                  subtitle: const Text('Verify notification permissions are enabled'),
-                  trailing: const Icon(Icons.settings),
-                  onTap: () => _checkNotificationPermissions(context),
                 ),
               ],
               
@@ -379,17 +306,17 @@ class SettingsScreen extends StatelessWidget {
                 onTap: () => _showAboutDialog(context),
               ),
 
-              // Logout Button
+              // --- Logout Button ---
               const Divider(),
               ListTile(
                 title: const Text(
                   'Logout',
-                  style: TextStyle(color: Colors.red),
+                  style: TextStyle(color: Colors.red), // Style the logout text
                 ),
-                trailing: const Icon(Icons.logout, color: Colors.red),
-                onTap: () => _confirmAndLogout(context),
+                trailing: const Icon(Icons.logout, color: Colors.red), // Logout icon
+                onTap: () => _confirmAndLogout(context), // Call the logout method
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 20), // Add some bottom padding
             ],
           );
         },
