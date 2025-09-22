@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "892795756856",
+    "firebase_url": "https://air-quality-60dbc-default-rtdb.europe-west1.firebasedatabase.app",
+    "project_id": "air-quality-60dbc",
+    "storage_bucket": "air-quality-60dbc.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:892795756856:android:3ab57241b339d6cad461cd",
+        "android_client_info": {
+          "package_name": "com.example.airquality"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBVuroa_au0JmsVbLRAq6MS-Pf_OkdNUMc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
