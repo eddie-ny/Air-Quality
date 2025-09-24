@@ -50,6 +50,9 @@ dependencies:
   permission_handler:
   workmanager:
   timezone:
+  geolocator: ^14.0.2
+geolocator:
+
 
 dev_dependencies:
   flutter_test:

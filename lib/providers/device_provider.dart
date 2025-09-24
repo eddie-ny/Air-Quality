@@ -10,6 +10,8 @@ import '../services/esp32_service.dart';
 import '../services/firebase_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:uuid/uuid.dart';
+import 'package:provider/provider.dart';
+import '../providers/air_quality_provider.dart';
 
 class DeviceProvider with ChangeNotifier {
   final ESP32Service _esp32Service;
@@ -31,7 +33,11 @@ class DeviceProvider with ChangeNotifier {
 
   Device? get connectedDevice {
     if (_connectedBleDevice == null) return null;
-    return Device.fromBluetoothDevice(_connectedBleDevice!, ConnectionStatus.connected);
+    return Device.fromBluetoothDevice(
+  _connectedBleDevice!,
+  status: ConnectionStatus.connected,
+);
+
   }
 
   List<BluetoothDevice> get availableDevices => _availableBleDevices;
@@ -403,8 +409,11 @@ class DeviceProvider with ChangeNotifier {
       if (finalStatus.contains("Connected to WiFi")) {
         _provisioningStatus = 'Connected to WiFi!';
         String deviceId = bleDevice.remoteId.str; // Use MAC address as device ID
-        String? userId = _auth.currentUser?.uid;
-
+        String userId = _auth.currentUser?.uid ?? '';
+if (userId.isEmpty) {
+  _error = 'User not logged in.';
+  return false;
+}
         await _firebaseService.saveUserDeviceAssociation(
           userId,
           deviceId,

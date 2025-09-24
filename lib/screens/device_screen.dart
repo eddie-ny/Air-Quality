@@ -6,7 +6,6 @@ import '../components/device_card.dart'; // Assuming this exists and works with 
 import '../models/device.dart'; // Your Device model (with ConnectionStatus)
 import '../screens/provision_device_screen.dart'; // NEW: Import ProvisionDeviceScreen
 
-
 class DeviceScreen extends StatefulWidget {
   const DeviceScreen({Key? key}) : super(key: key);
 
@@ -50,7 +49,7 @@ class _DeviceScreenState extends State<DeviceScreen> {
               ),
             );
           }
-          
+
           // --- Main content (including error message as a sliver, when not scanning/provisioning) ---
           return CustomScrollView(
             slivers: [
@@ -79,7 +78,7 @@ class _DeviceScreenState extends State<DeviceScreen> {
                             ),
                             const SizedBox(height: 16),
                             ElevatedButton.icon(
-                              onPressed: () => provider.scanForDevices(), // Retry scan for BLE devices
+                              onPressed: () => provider.scanForDevices(),
                               icon: const Icon(Icons.refresh),
                               label: const Text('Retry Scan'),
                             ),
@@ -102,13 +101,12 @@ class _DeviceScreenState extends State<DeviceScreen> {
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                       const SizedBox(height: 8),
-                      // provider.connectedDevice will reflect if the current app is connected via BLE
                       if (provider.connectedDevice != null)
                         DeviceCard(
                           device: provider.connectedDevice!,
-                          isConnected: true, // If provider.connectedDevice is not null, it IS connected
+                          isConnected: true,
                           onConnect: (_) {},
-                          onDisconnect: () {
+                          onDisconnect: (_) async {
                             await provider.disconnectFromDevice();
                           },
                         )
@@ -142,8 +140,8 @@ class _DeviceScreenState extends State<DeviceScreen> {
                   ),
                 ),
               ),
-              
-              // Available devices section (for discoverable BLE devices)
+
+              // Available devices section
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.all(16.0),
@@ -154,13 +152,13 @@ class _DeviceScreenState extends State<DeviceScreen> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Text(
-                            'Available Devices', // Changed text for general list
+                            'Available Devices',
                             style: Theme.of(context).textTheme.titleLarge,
                           ),
                           TextButton.icon(
-                            onPressed: () => provider.scanForDevices(), // Button to start BLE scan
-                            icon: const Icon(Icons.refresh), // Refresh icon
-                            label: const Text('Scan'), // Scan text
+                            onPressed: () => provider.scanForDevices(),
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('Scan'),
                           ),
                         ],
                       ),
@@ -168,8 +166,8 @@ class _DeviceScreenState extends State<DeviceScreen> {
                   ),
                 ),
               ),
-              
-              // List of scanned devices (from provider.availableDevices)
+
+              // List of scanned devices
               if (provider.availableDevices.isEmpty)
                 const SliverToBoxAdapter(
                   child: Padding(
@@ -183,8 +181,11 @@ class _DeviceScreenState extends State<DeviceScreen> {
                 SliverList(
                   delegate: SliverChildBuilderDelegate(
                     (context, index) {
-                      final bleDevice = provider.availableDevices[index]; // This is a BluetoothDevice
-                      final device = Device.fromBluetoothDevice(bleDevice, ConnectionStatus.disconnected); // Convert to Device model
+                      final bleDevice = provider.availableDevices[index];
+                      final device = Device.fromBluetoothDevice(
+                        bleDevice,
+                        status: ConnectionStatus.disconnected,
+                      );
 
                       return Padding(
                         padding: const EdgeInsets.symmetric(
@@ -193,12 +194,14 @@ class _DeviceScreenState extends State<DeviceScreen> {
                         ),
                         child: DeviceCard(
                           device: device,
-                          isConnected: provider.connectedDevice?.id == device.id, // Check if this scanned device is the connected one
+                          isConnected: provider.connectedDevice?.id == device.id,
                           onConnect: (deviceToConnect) async {
-                            // MODIFIED: Pass the context to connectToDevice so it can auto-set the active device
-                            await provider.connectToDevice(deviceToConnect, context: context);
+                            await provider.connectToDevice(
+                              deviceToConnect,
+                              context: context,
+                            );
                           },
-                          onDisconnect: () async {
+                          onDisconnect: (_) async {
                             await provider.disconnectFromDevice();
                           },
                         ),
@@ -207,8 +210,7 @@ class _DeviceScreenState extends State<DeviceScreen> {
                     childCount: provider.availableDevices.length,
                   ),
                 ),
-              
-              // Bottom padding
+
               const SliverToBoxAdapter(
                 child: SizedBox(height: 100),
               ),
@@ -216,29 +218,30 @@ class _DeviceScreenState extends State<DeviceScreen> {
           );
         },
       ),
-      // Floating Action Button navigates to ProvisionDeviceScreen
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () {
-          // Navigate to the dedicated ProvisionDeviceScreen
           Navigator.of(context).push(
-            MaterialPageRoute(builder: (context) => const ProvisionDeviceScreen()),
+            MaterialPageRoute(
+              builder: (context) => const ProvisionDeviceScreen(),
+            ),
           );
         },
-        icon: const Icon(Icons.add), // Add icon for new device
-        label: const Text('Add New Device'), // Text for adding device via provisioning
+        icon: const Icon(Icons.add),
+        label: const Text('Add New Device'),
       ),
     );
   }
 
-  // The _buildErrorMessage helper method remains as is for the inline SliverToBoxAdapter.
-  Widget _buildErrorMessage(BuildContext context, String message, VoidCallback onRetry) {
+  Widget _buildErrorMessage(
+      BuildContext context, String message, VoidCallback onRetry) {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24.0),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.bluetooth_disabled, size: 80, color: Theme.of(context).colorScheme.error),
+            Icon(Icons.bluetooth_disabled,
+                size: 80, color: Theme.of(context).colorScheme.error),
             const SizedBox(height: 24),
             Text(
               'BLE Scan Issue!',

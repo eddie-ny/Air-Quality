@@ -1,5 +1,5 @@
 // lib/models/device.dart
-// Needed for DeviceIdentifier
+import 'package:flutter_blue_plus/flutter_blue_plus.dart'; // NEW: for BluetoothDevice
 import 'package:cloud_firestore/cloud_firestore.dart'; // Needed for Timestamp type in fromJson
 
 enum ConnectionStatus {
@@ -21,23 +21,40 @@ class Device {
   final String macAddress; // BLE remoteId string
   final DeviceType type;
   final ConnectionStatus connectionStatus;
-  final DateTime? lastConnected; // Made nullable
+  final DateTime? lastConnected;
+  final BluetoothDevice? bluetoothDevice; // NEW: runtime-only BLE device ref
 
   const Device({
     required this.id,
     required this.name,
     required this.macAddress,
     required this.type,
-    this.connectionStatus = ConnectionStatus.disconnected, // Default value
-    this.lastConnected, // Now optional
+    this.connectionStatus = ConnectionStatus.disconnected,
+    this.lastConnected,
+    this.bluetoothDevice, // NEW
   });
+
+  // NEW: create Device from FlutterBlue scan result
+  factory Device.fromBluetoothDevice(
+    BluetoothDevice btDevice, {
+    ConnectionStatus status = ConnectionStatus.disconnected,
+  }) {
+    return Device(
+      id: btDevice.remoteId.str,
+      name: btDevice.platformName.isNotEmpty ? btDevice.platformName : "Unknown Device",
+      macAddress: btDevice.remoteId.str,
+      type: DeviceType.esp32, // default, or detect dynamically
+      connectionStatus: status,
+      lastConnected: DateTime.now(),
+      bluetoothDevice: btDevice,
+    );
+  }
 
   factory Device.fromJson(Map<String, dynamic> json) {
     DateTime? _parseDateTime(dynamic dt) {
-      if (dt is String) {
-        return DateTime.tryParse(dt);
-      } else if (dt is int) { return DateTime.fromMillisecondsSinceEpoch(dt); } 
-      else if (dt is Timestamp) { return dt.toDate(); }
+      if (dt is String) return DateTime.tryParse(dt);
+      if (dt is int) return DateTime.fromMillisecondsSinceEpoch(dt);
+      if (dt is Timestamp) return dt.toDate();
       return null;
     }
 
@@ -54,6 +71,7 @@ class Device {
         orElse: () => ConnectionStatus.disconnected,
       ),
       lastConnected: _parseDateTime(json['lastConnected']),
+      bluetoothDevice: null, // runtime only, never comes from Firestore
     );
   }
 
@@ -65,10 +83,10 @@ class Device {
       'type': type.toString().split('.').last,
       'connectionStatus': connectionStatus.toString().split('.').last,
       'lastConnected': lastConnected?.toIso8601String(),
+      // NOTE: bluetoothDevice is NOT included
     };
   }
 
-  // copyWith method to create a new Device instance with modified properties
   Device copyWith({
     String? id,
     String? name,
@@ -76,6 +94,7 @@ class Device {
     DeviceType? type,
     ConnectionStatus? connectionStatus,
     DateTime? lastConnected,
+    BluetoothDevice? bluetoothDevice,
   }) {
     return Device(
       id: id ?? this.id,
@@ -84,6 +103,7 @@ class Device {
       type: type ?? this.type,
       connectionStatus: connectionStatus ?? this.connectionStatus,
       lastConnected: lastConnected ?? this.lastConnected,
+      bluetoothDevice: bluetoothDevice ?? this.bluetoothDevice,
     );
   }
 }
