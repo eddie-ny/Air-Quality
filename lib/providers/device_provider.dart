@@ -404,10 +404,6 @@ class DeviceProvider with ChangeNotifier {
         _provisioningStatus = 'Connected to WiFi!';
         String deviceId = bleDevice.remoteId.str; // Use MAC address as device ID
         String? userId = _auth.currentUser?.uid;
-        if (userId == null) {
-          _error = 'User not logged in.';
-          return false;
-        }
 
         await _firebaseService.saveUserDeviceAssociation(
           userId,

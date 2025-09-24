@@ -2,71 +2,107 @@
 import 'dart:math'; // Needed for pow function
 
 class GasThresholds {
-  // Define thresholds for various gases.
-  // MQ2 is typically sensitive to LPG, Propane, Methane, Hydrogen, Smoke.
-  // These thresholds should align with your sensor's characteristics and desired alert levels.
+  // Define thresholds for various gases based on international safety standards
+  // Values are in ppm (parts per million) unless otherwise noted
   static const Map<String, Map<String, double>> thresholds = {
     'CO': {
-      'safe': 9.0,       // 8-hour WHO limit
-      'warning': 25.0,   // short-term exposure
-      'danger': 50.0,    // very hazardous
+      'safe': 9.0,       // WHO 8-hour average guideline
+      'warning': 30.0,   // OSHA 8-hour TWA
+      'danger': 400.0,   // IDLH (Immediately Dangerous to Life or Health)
     },
     'CO2': {
-      'safe': 1000.0,    // acceptable indoor air level
-      'warning': 5000.0, // TLV
-      'danger': 10000.0, // danger threshold
+      'safe': 1000.0,    // ASHRAE indoor air quality standard
+      'warning': 5000.0, // OSHA 8-hour TWA
+      'danger': 40000.0, // IDLH level
     },
-    'CH4': {
-      'safe': 1000.0,
-      'warning': 3000.0,
-      'danger': 5000.0,  // flammable risk
+    'CH4': { // Methane
+      'safe': 1000.0,    // Below detection threshold
+      'warning': 25000.0, // 50% of LEL (Lower Explosive Limit)
+      'danger': 50000.0,  // LEL - fire/explosion risk
     },
-    'LPG': { // Primary thresholds for MQ2's calculated PPM (from your MCU's definitions)
-      'safe': 50.0,      // Match MCU's SAFE_MAX
-      'warning': 100.0,  // Match MCU's WARNING_MAX
-      'danger': 101.0,   // Anything above WARNING_MAX
+    'LPG': { // Liquefied Petroleum Gas (Propane/Butane)
+      'safe': 1000.0,    // Safe detection level
+      'warning': 10000.0, // 50% of LEL  
+      'danger': 20000.0,  // LEL - fire/explosion risk
     },
-    'SMOKE': { // MQ2 also detects smoke, but same formula for LPG
-      'safe': 50.0,      // proxy threshold
-      'warning': 150.0,
-      'danger': 300.0,
+    'SMOKE': { // Particulate matter proxy
+      'safe': 50.0,      // Moderate air quality
+      'warning': 150.0,   // Unhealthy for sensitive groups
+      'danger': 300.0,    // Hazardous air quality
     },
-    'NH3': {
-      'safe': 25.0,
-      'warning': 50.0,
-      'danger': 100.0,
+    'NH3': { // Ammonia
+      'safe': 25.0,      // OSHA 8-hour TWA
+      'warning': 35.0,   // OSHA STEL (15-min)
+      'danger': 300.0,   // IDLH level
     },
-    'H2S': {
-      'safe': 0.005,
-      'warning': 0.03,
-      'danger': 5.0,
+    'H2S': { // Hydrogen Sulfide
+      'safe': 10.0,      // OSHA 8-hour TWA
+      'warning': 15.0,   // OSHA STEL (15-min)
+      'danger': 100.0,   // IDLH level
     },
-    'O3': {
-      'safe': 0.05,
-      'warning': 0.1,
-      'danger': 0.2,
+    'O3': { // Ozone
+      'safe': 0.05,      // WHO 8-hour guideline
+      'warning': 0.1,    // OSHA 8-hour TWA
+      'danger': 5.0,     // IDLH level
     },
-    'NO2': {
-      'safe': 0.02,
-      'warning': 0.1,
-      'danger': 0.2,
+    'NO2': { // Nitrogen Dioxide
+      'safe': 0.05,      // WHO annual average
+      'warning': 1.0,    // OSHA STEL (15-min)
+      'danger': 20.0,    // IDLH level
     },
-    'VOC': {
-      'safe': 0.3,
-      'warning': 0.9,
-      'danger': 1.5,
+    'VOC': { // Volatile Organic Compounds (general)
+      'safe': 0.3,       // Low VOC environment
+      'warning': 3.0,    // Moderate concern level
+      'danger': 25.0,    // High concern level
+    },
+    'SO2': { // Sulfur Dioxide
+      'safe': 0.04,      // WHO 24-hour guideline
+      'warning': 2.0,    // OSHA 8-hour TWA
+      'danger': 100.0,   // IDLH level
     },
   };
 
-  // PPM calculation formula (from your MCU code)
+  // Gas sensor calculation formulas
   static num calculatePPM_MQ2_LPG(double Rs, double R0) {
-    if (R0 == 0) {
-      return 0.0;
-    }
-    return 1000 * pow(Rs / R0, -2.95); 
+    if (R0 == 0) return 0.0;
+    // MQ2 formula for LPG: PPM = a * (Rs/R0)^b where a=987.99, b=-2.95
+    return 987.99 * pow(Rs / R0, -2.95); 
   }
 
-  // --- Determine Status for a single gas based on its thresholds ---
+  static num calculatePPM_MQ2_CO(double Rs, double R0) {
+    if (R0 == 0) return 0.0;
+    // MQ2 formula for CO: different curve
+    return 1000 * pow(Rs / R0, -1.5);
+  }
+
+  static num calculatePPM_MQ2_SMOKE(double Rs, double R0) {
+    if (R0 == 0) return 0.0;
+    // MQ2 formula for smoke detection
+    return 3000 * pow(Rs / R0, -2.0);
+  }
+
+  static num calculatePPM_MQ9_CO(double Rs, double R0) {
+    if (R0 == 0) return 0.0;
+    // MQ9 formula for CO: More sensitive and accurate for CO detection than MQ2
+    // Based on MQ9 datasheet characteristics for CO sensing
+    // Typical curve: PPM = 613.9 * (Rs/R0)^(-1.179)
+    double ratio = Rs / R0;
+    return 613.9 * pow(ratio, -1.179);
+  }
+
+  static num calculatePPM_MQ135_CO2(double Rs, double R0) {
+    if (R0 == 0) return 0.0;
+    // MQ135 formula for CO2
+    return 116.6020682 * pow(Rs / R0, -2.769034857);
+  }
+
+  static num calculatePPM_MQ135_NH3(double Rs, double R0) {
+    if (R0 == 0) return 0.0;
+    // MQ135 formula for NH3
+    return 102.2 * pow(Rs / R0, -2.473);
+  }
+
+  // Determine status for a single gas based on its thresholds
   static String determineStatus(String gasName, double value) {
     final gasThresholds = thresholds[gasName.toUpperCase()];
     if (gasThresholds == null) {
@@ -82,63 +118,144 @@ class GasThresholds {
     }
   }
 
-  // --- Classify Overall Status based on a single PPM value (e.g., from MQ2) ---
-  // This uses the simplified thresholds from your MCU code for overall status,
-  // matching what the MCU would have done for BLE.
-  static String classifyOverallPPMStatus(double ppm, double safeMax, double warningMax) {
-    if (ppm <= safeMax) {
-      return "SAFE";
-    } else if (ppm <= warningMax) {
-      return "WARNING";
-    }
-    return "DANGER";
+  // Multi-gas analysis - determine worst status from multiple readings
+  static String determineOverallStatus(Map<String, double> gasReadings) {
+    String worstStatus = 'safe';
+    int worstLevel = 0; // safe=0, warning=1, danger=2
+
+    gasReadings.forEach((gasName, value) {
+      String status = determineStatus(gasName, value);
+      int level = _getStatusLevel(status);
+      
+      if (level > worstLevel) {
+        worstLevel = level;
+        worstStatus = status;
+      }
+    });
+
+    return worstStatus;
   }
 
-  // --- Get Recommendation based on overall status and main gas type ---
-  static String getRecommendation(String overallStatus, double ppm, String mainGasType) {
+  static int _getStatusLevel(String status) {
+    switch (status.toLowerCase()) {
+      case 'danger': return 2;
+      case 'warning': return 1;
+      case 'safe': 
+      default: return 0;
+    }
+  }
+
+  // Legacy method for single PPM classification (backwards compatibility)
+  static String classifyOverallPPMStatus(double ppm, double safeMax, double warningMax) {
+    if (ppm <= safeMax) {
+      return "safe";
+    } else if (ppm <= warningMax) {
+      return "warning";
+    }
+    return "danger";
+  }
+
+  // Get comprehensive recommendation based on gas readings
+  static String getRecommendation(String overallStatus, Map<String, double> gasReadings) {
+    switch (overallStatus.toLowerCase()) {
+      case 'danger':
+        return _getDangerRecommendation(gasReadings);
+      case 'warning':
+        return _getWarningRecommendation(gasReadings);
+      case 'safe':
+      default:
+        return 'Air quality is good. All gas levels are within safe limits.';
+    }
+  }
+
+  // Legacy single-gas recommendation method
+  static String getSingleGasRecommendation(String overallStatus, double ppm, String mainGasType) {
     String gasNameUpper = mainGasType.toUpperCase();
 
     switch (overallStatus.toLowerCase()) {
       case 'danger':
-        return _getDangerRecommendation(gasNameUpper, ppm);
+        return _getSingleGasDangerRecommendation(gasNameUpper, ppm);
       case 'warning':
-        return _getWarningRecommendation(gasNameUpper, ppm);
+        return _getSingleGasWarningRecommendation(gasNameUpper, ppm);
       case 'safe':
       default:
-        return 'Air quality is good. No action needed.';
+        return 'Air quality is good. ${gasNameUpper} levels are safe.';
     }
   }
 
-  // --- Private Helper Methods for Specific Recommendations ---
-  static String _getDangerRecommendation(String gasNameUpper, double ppm) {
-    switch (gasNameUpper) {
-      case 'LPG': return 'DANGER: Flammable gas detected! Evacuate immediately. Do not operate electrical devices.';
-      case 'CO': return 'DANGER: Carbon Monoxide is at deadly levels! Evacuate immediately and seek medical help.';
-      case 'CO2': return 'DANGER: High Carbon Dioxide levels. Evacuate and ventilate the area immediately.';
-      case 'SMOKE': return 'DANGER: Smoke levels are critical! Leave the area and alert fire services.';
-      case 'CH4': return 'DANGER: Methane gas detected! Evacuate immediately. Do not operate electrical devices.';
-      case 'H2S': return 'DANGER: Toxic Hydrogen Sulfide detected. Immediate evacuation required.';
-      case 'O3': return 'DANGER: Dangerous Ozone levels! Use masks and evacuate if symptoms occur.';
-      case 'NO2': return 'DANGER: Dangerous Nitrogen Dioxide levels! Use masks and evacuate if symptoms occur.';
-      case 'VOC': return 'DANGER: Dangerous VOC levels! Use masks and evacuate if symptoms occur.';
-      case 'NH3': return 'DANGER: Hazardous Ammonia levels! Evacuate immediately.';
-      default: return 'DANGER: Hazardous air detected! Evacuate the area immediately.';
+  // Private helper methods
+  static String _getDangerRecommendation(Map<String, double> gasReadings) {
+    List<String> dangerousGases = [];
+    
+    gasReadings.forEach((gasName, value) {
+      if (determineStatus(gasName, value) == 'danger') {
+        dangerousGases.add(gasName.toUpperCase());
+      }
+    });
+
+    if (dangerousGases.isEmpty) return 'DANGER: Hazardous air detected! Evacuate immediately.';
+
+    // Priority recommendations based on most dangerous gases
+    if (dangerousGases.contains('CO')) {
+      return 'DANGER: Deadly carbon monoxide levels! Evacuate immediately and seek medical attention.';
+    } else if (dangerousGases.contains('H2S')) {
+      return 'DANGER: Toxic hydrogen sulfide detected! Evacuate immediately and use breathing protection.';
+    } else if (dangerousGases.contains('LPG') || dangerousGases.contains('CH4')) {
+      return 'DANGER: Explosive gas detected! Evacuate immediately. Do not use electrical devices or open flames.';
+    } else if (dangerousGases.contains('NH3')) {
+      return 'DANGER: Toxic ammonia levels! Evacuate and use breathing protection.';
+    } else {
+      return 'DANGER: Multiple hazardous gases detected! Evacuate the area immediately.';
     }
   }
 
-  static String _getWarningRecommendation(String gasNameUpper, double ppm) {
+  static String _getWarningRecommendation(Map<String, double> gasReadings) {
+    List<String> warningGases = [];
+    
+    gasReadings.forEach((gasName, value) {
+      String status = determineStatus(gasName, value);
+      if (status == 'warning' || status == 'danger') {
+        warningGases.add(gasName.toUpperCase());
+      }
+    });
+
+    if (warningGases.isEmpty) return 'WARNING: Elevated gas levels detected. Increase ventilation.';
+
+    return 'WARNING: Elevated levels of ${warningGases.join(', ')} detected. ' +
+           'Increase ventilation, monitor closely, and consider evacuating if levels rise.';
+  }
+
+  static String _getSingleGasDangerRecommendation(String gasNameUpper, double ppm) {
     switch (gasNameUpper) {
-      case 'LPG': return 'WARNING: Flammable gas detected. Ventilate and inspect for leaks.';
-      case 'CO': return 'WARNING: Carbon Monoxide is elevated. Improve ventilation and check appliances.';
-      case 'CO2': return 'WARNING: CO₂ levels rising. Consider ventilating the space or reducing occupants.';
-      case 'SMOKE': return 'WARNING: Increased smoke presence. Investigate sources and ventilate.';
-      case 'CH4': return 'WARNING: Methane gas detected. Ventilate and inspect for leaks.';
-      case 'H2S': return 'WARNING: Low-level toxic gas detected. Ventilate and monitor closely.';
-      case 'O3': return 'WARNING: Ozone levels are elevated. Limit outdoor activity.';
-      case 'NO2': return 'WARNING: Nitrogen Dioxide levels are elevated. Limit outdoor activity.';
-      case 'VOC': return 'WARNING: VOCs are rising. Ventilate and reduce use of chemical products.';
-      case 'NH3': return 'WARNING: Ammonia levels are elevated. Increase airflow and stay alert.';
-      default: return 'WARNING: Elevated gas detected. Increase airflow and stay alert.';
+      case 'LPG': return 'DANGER: Explosive LPG detected! Evacuate immediately. No electrical devices or flames.';
+      case 'CO': return 'DANGER: Deadly carbon monoxide! Evacuate immediately and seek medical attention.';
+      case 'CO2': return 'DANGER: Dangerous CO₂ levels! Evacuate and ventilate immediately.';
+      case 'SMOKE': return 'DANGER: Critical smoke levels! Evacuate and contact fire services.';
+      case 'CH4': return 'DANGER: Explosive methane! Evacuate immediately. No electrical devices or flames.';
+      case 'H2S': return 'DANGER: Toxic hydrogen sulfide! Evacuate with breathing protection.';
+      case 'O3': return 'DANGER: Hazardous ozone levels! Use masks and evacuate if symptoms occur.';
+      case 'NO2': return 'DANGER: Dangerous nitrogen dioxide! Use masks and evacuate if symptoms occur.';
+      case 'VOC': return 'DANGER: Dangerous volatile compounds! Evacuate and use breathing protection.';
+      case 'NH3': return 'DANGER: Toxic ammonia! Evacuate immediately with breathing protection.';
+      case 'SO2': return 'DANGER: Toxic sulfur dioxide! Evacuate with breathing protection.';
+      default: return 'DANGER: Hazardous ${gasNameUpper} detected! Evacuate immediately.';
+    }
+  }
+
+  static String _getSingleGasWarningRecommendation(String gasNameUpper, double ppm) {
+    switch (gasNameUpper) {
+      case 'LPG': return 'WARNING: LPG detected. Ventilate area and check for leaks immediately.';
+      case 'CO': return 'WARNING: Carbon monoxide elevated. Improve ventilation and check appliances.';
+      case 'CO2': return 'WARNING: CO₂ levels rising. Increase ventilation or reduce occupancy.';
+      case 'SMOKE': return 'WARNING: Smoke detected. Investigate source and improve ventilation.';
+      case 'CH4': return 'WARNING: Methane detected. Ventilate area and inspect for gas leaks.';
+      case 'H2S': return 'WARNING: Hydrogen sulfide detected. Ventilate and monitor closely.';
+      case 'O3': return 'WARNING: Elevated ozone. Limit outdoor activities and improve air filtration.';
+      case 'NO2': return 'WARNING: Elevated nitrogen dioxide. Limit outdoor activities and ventilate.';
+      case 'VOC': return 'WARNING: Elevated volatile compounds. Ventilate and reduce chemical product use.';
+      case 'NH3': return 'WARNING: Ammonia detected. Increase ventilation and monitor levels.';
+      case 'SO2': return 'WARNING: Sulfur dioxide detected. Increase ventilation and limit exposure.';
+      default: return 'WARNING: Elevated ${gasNameUpper}. Increase ventilation and monitor closely.';
     }
   }
 }

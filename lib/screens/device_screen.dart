@@ -108,7 +108,7 @@ class _DeviceScreenState extends State<DeviceScreen> {
                           device: provider.connectedDevice!,
                           isConnected: true, // If provider.connectedDevice is not null, it IS connected
                           onConnect: (_) {},
-                          onDisconnect: () async {
+                          onDisconnect: () {
                             await provider.disconnectFromDevice();
                           },
                         )

@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 import '../services/notification_service.dart';
-import '../models/air_quality_data.dart'; // Adjust import path as needed
+// Adjust import path as needed
 
 class AirQualityNotificationHelper {
   static final AirQualityNotificationHelper _instance = 
@@ -47,7 +47,7 @@ class AirQualityNotificationHelper {
     // Check each gas type
     for (String gasType in thresholds.keys) {
       // Skip if user has disabled alerts for this gas
-      if (!userSettings[gasType + '_alerts'] ?? true) continue;
+      if (!userSettings[gasType + '_alerts']! ?? true) continue;
       
       final double? currentValue = _parseValue(airQualityData[gasType]);
       if (currentValue == null) continue;
