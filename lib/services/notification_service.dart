@@ -1,3 +1,4 @@
+import 'dart:typed_data'; // Needed for Int64List
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart'; // For debugPrint
@@ -81,41 +82,34 @@ class NotificationService {
   Future<void> _createNotificationChannels() async {
     debugPrint('NotificationService: Creating notification channels...');
 
-    // Danger channel - CRITICAL PRIORITY for heads-up display
+    // Danger channel
     const AndroidNotificationChannel dangerChannel = AndroidNotificationChannel(
       'danger_channel',
       'Danger Alerts',
       description: 'Critical notifications for dangerous gas levels',
-      importance: Importance.max, // This enables heads-up notifications
-      priority: Priority.max,
+      importance: Importance.max,
       playSound: true,
       enableVibration: true,
       showBadge: true,
-      enableLights: true,
-      ledColor: Color(0xFFFF0000), // Red LED
     );
 
-    // Warning channel - HIGH PRIORITY for heads-up display
+    // Warning channel
     const AndroidNotificationChannel warningChannel = AndroidNotificationChannel(
       'warning_channel',
       'Warning Alerts', 
       description: 'High priority notifications for elevated gas levels',
-      importance: Importance.high, // This also enables heads-up notifications
-      priority: Priority.high,
+      importance: Importance.high,
       playSound: true,
       enableVibration: true,
       showBadge: true,
-      enableLights: true,
-      ledColor: Color(0xFFFFC107), // Amber LED
     );
 
-    // Info channel - NORMAL PRIORITY
+    // Info channel
     const AndroidNotificationChannel infoChannel = AndroidNotificationChannel(
       'info_channel',
       'Information',
       description: 'General information notifications',
-      importance: Importance.high, // Upgraded from default for better visibility
-      priority: Priority.high,
+      importance: Importance.high,
       playSound: true,
       enableVibration: true,
       showBadge: true,
@@ -142,12 +136,10 @@ class NotificationService {
     debugPrint('NotificationService: Requesting permissions...');
 
     if (defaultTargetPlatform == TargetPlatform.android) {
-      // For Android 13+ (API 33+), request notification permission
       final status = await Permission.notification.request();
       debugPrint('NotificationService: Android notification permission: $status');
       return status.isGranted;
     } else if (defaultTargetPlatform == TargetPlatform.iOS) {
-      // iOS permissions are requested during initialization
       final bool? result = await flutterLocalNotificationsPlugin
           .resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>()
           ?.requestPermissions(
@@ -159,7 +151,7 @@ class NotificationService {
       return result ?? false;
     }
     
-    return true; // Default to true for other platforms
+    return true; 
   }
 
   // Check if notifications are enabled
@@ -168,8 +160,7 @@ class NotificationService {
       final status = await Permission.notification.status;
       return status.isGranted;
     } else if (defaultTargetPlatform == TargetPlatform.iOS) {
-      // You can check iOS notification settings if needed
-      return true; // Simplified for now
+      return true;
     }
     return true;
   }
@@ -202,7 +193,6 @@ class NotificationService {
     debugPrint('NotificationService:   Title: $title, Body: $body');
     debugPrint('NotificationService:   Type: $type, playSound: $playSound, vibrate: $vibrate');
 
-    // Check if notifications are enabled
     final notificationsEnabled = await areNotificationsEnabled();
     if (!notificationsEnabled) {
       debugPrint('NotificationService: Notifications are not enabled by user');
@@ -214,86 +204,71 @@ class NotificationService {
 
     switch (type) {
       case NotificationType.danger:
-        debugPrint('NotificationService: Creating DANGER notification');
         androidDetails = AndroidNotificationDetails(
           'danger_channel',
           'Danger Alerts',
           channelDescription: 'Critical notifications for dangerous gas levels',
-          importance: Importance.max, // Maximum importance for heads-up display
-          priority: Priority.max, // Maximum priority
-          color: const Color(0xFFF44336), // Red
+          importance: Importance.max,
+          color: const Color(0xFFF44336),
           playSound: playSound,
           enableVibration: vibrate,
           icon: '@mipmap/ic_launcher',
           largeIcon: const DrawableResourceAndroidBitmap('@mipmap/ic_launcher'),
-          // Critical features for heads-up notifications:
-          fullScreenIntent: true, // Shows over lock screen
-          category: AndroidNotificationCategory.alarm, // Treated as alarm
-          visibility: NotificationVisibility.public, // Shows on lock screen
-          // Custom vibration pattern for danger
+          fullScreenIntent: true,
+          category: AndroidNotificationCategory.alarm,
+          visibility: NotificationVisibility.public,
           vibrationPattern: vibrate ? Int64List.fromList([0, 500, 200, 500, 200, 500]) : null,
           enableLights: true,
           ledColor: const Color(0xFFFF0000),
           ledOnMs: 1000,
           ledOffMs: 500,
-          // Sound configuration
           sound: playSound ? const RawResourceAndroidNotificationSound('notification') : null,
-          playSound: playSound,
         );
 
         iosDetails = DarwinNotificationDetails(
           presentAlert: true,
           presentBadge: true,
           presentSound: playSound,
-          interruptionLevel: InterruptionLevel.critical, // iOS 15+ critical alerts
-          criticalAlert: true, // This bypasses Do Not Disturb
+          interruptionLevel: InterruptionLevel.critical,
         );
         break;
 
       case NotificationType.warning:
-        debugPrint('NotificationService: Creating WARNING notification');
         androidDetails = AndroidNotificationDetails(
           'warning_channel',
           'Warning Alerts',
           channelDescription: 'High priority notifications for elevated gas levels',
-          importance: Importance.high, // High importance for heads-up display
-          priority: Priority.high,
-          color: const Color(0xFFFFC107), // Amber
+          importance: Importance.high,
+          color: const Color(0xFFFFC107),
           playSound: playSound,
           enableVibration: vibrate,
           icon: '@mipmap/ic_launcher',
           largeIcon: const DrawableResourceAndroidBitmap('@mipmap/ic_launcher'),
-          // Features for heads-up notifications:
           category: AndroidNotificationCategory.reminder,
           visibility: NotificationVisibility.public,
-          // Custom vibration pattern for warning
           vibrationPattern: vibrate ? Int64List.fromList([0, 300, 100, 300]) : null,
           enableLights: true,
           ledColor: const Color(0xFFFFC107),
           ledOnMs: 800,
           ledOffMs: 800,
-          // Sound configuration
           sound: playSound ? const RawResourceAndroidNotificationSound('notification') : null,
-          playSound: playSound,
         );
 
         iosDetails = DarwinNotificationDetails(
           presentAlert: true,
           presentBadge: true,
           presentSound: playSound,
-          interruptionLevel: InterruptionLevel.timeSensitive, // iOS 15+ time sensitive
+          interruptionLevel: InterruptionLevel.timeSensitive,
         );
         break;
 
       case NotificationType.info:
-        debugPrint('NotificationService: Creating INFO notification');
         androidDetails = AndroidNotificationDetails(
           'info_channel',
           'Information',
           channelDescription: 'General information notifications',
           importance: Importance.defaultImportance,
-          priority: Priority.defaultPriority,
-          color: const Color(0xFF2196F3), // Blue
+          color: const Color(0xFF2196F3),
           playSound: playSound,
           enableVibration: vibrate,
           icon: '@mipmap/ic_launcher',
@@ -317,7 +292,7 @@ class NotificationService {
 
     try {
       await flutterLocalNotificationsPlugin.show(
-        DateTime.now().millisecondsSinceEpoch.remainder(100000), // Unique ID
+        DateTime.now().millisecondsSinceEpoch.remainder(100000),
         title,
         body,
         platformDetails,
@@ -329,7 +304,6 @@ class NotificationService {
     }
   }
 
-  // Method to open app notification settings
   Future<void> openNotificationSettings() async {
     await openAppSettings();
   }
