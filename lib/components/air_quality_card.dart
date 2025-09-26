@@ -175,7 +175,7 @@ class AirQualityCard extends StatelessWidget {
       case 'danger':
         return 'Dangerous';
       case 'warning':
-        return 'Poor';
+        return 'Unhealthy';
       case 'safe':
         return 'Good';
       default:

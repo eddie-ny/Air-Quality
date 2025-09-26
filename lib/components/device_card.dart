@@ -1,25 +1,25 @@
 // lib/components/device_card.dart
 import 'package:flutter/material.dart';
-import '../models/device.dart'; // Import your Device model
+import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 class DeviceCard extends StatelessWidget {
-  final Device device;
-  final bool isConnected; // Status of BLE connection (active, live)
-  final bool isSelectedActive; // NEW: Whether this is the user's currently selected device for data
-  final bool showProvisionButton; // NEW: Flag to show a provision button
-  final ValueChanged<Device> onConnect; // Callback when user tries to connect/set active
-  final ValueChanged<Device> onDisconnect; // Callback when user tries to disconnect
-  final VoidCallback? onProvision; // NEW: Callback for provisioning a new device
+  final BluetoothDevice device;
+  final bool isConnected; // Status of BLE connection
+  final bool isSelectedActive; // Whether this is the active device
+  final bool showProvisionButton; // Flag to show a provision button
+  final ValueChanged<BluetoothDevice> onConnect; // Callback for connect / set active
+  final ValueChanged<BluetoothDevice> onDisconnect; // Callback for disconnect
+  final VoidCallback? onProvision; // Callback for provisioning
 
   const DeviceCard({
     Key? key,
     required this.device,
     required this.isConnected,
-    this.isSelectedActive = false, // Default to false
-    this.showProvisionButton = false, // Default to false
+    this.isSelectedActive = false,
+    this.showProvisionButton = false,
     required this.onConnect,
     required this.onDisconnect,
-    this.onProvision, // Optional callback
+    this.onProvision,
   }) : super(key: key);
 
   @override
@@ -29,7 +29,7 @@ class DeviceCard extends StatelessWidget {
     Widget statusIndicator;
     List<Widget> actionButtons = [];
 
-    // Determine card styling based on connection and active status
+    // Connection status handling
     if (isConnected) {
       cardColor = Colors.green.withOpacity(0.1);
       textColor = Colors.green.shade800;
@@ -47,34 +47,7 @@ class DeviceCard extends StatelessWidget {
           child: const Text('Disconnect'),
         ),
       );
-    } else if (device.connectionStatus == ConnectionStatus.connecting) {
-      cardColor = Colors.orange.withOpacity(0.1);
-      textColor = Colors.orange.shade800;
-      statusIndicator = Row(
-        children: [
-          const Icon(Icons.bluetooth_searching, size: 20, color: Colors.orange),
-          const SizedBox(width: 4),
-          Text('Connecting...', style: TextStyle(color: textColor, fontSize: 12)),
-        ],
-      );
-      // No action button here, as it's connecting
-    } else if (device.connectionStatus == ConnectionStatus.error) {
-      cardColor = Colors.red.withOpacity(0.1);
-      textColor = Colors.red.shade800;
-      statusIndicator = Row(
-        children: [
-          const Icon(Icons.error_outline, size: 20, color: Colors.red),
-          const SizedBox(width: 4),
-          Text('Error', style: TextStyle(color: textColor, fontSize: 12)),
-        ],
-      );
-      actionButtons.add(
-        OutlinedButton(
-          onPressed: () => onConnect(device), // Try connect again
-          child: const Text('Retry Connect'),
-        ),
-      );
-    } else { // Disconnected
+    } else {
       cardColor = Colors.grey.withOpacity(0.1);
       textColor = Colors.grey.shade800;
       statusIndicator = Row(
@@ -92,34 +65,33 @@ class DeviceCard extends StatelessWidget {
       );
     }
 
-    // Add Select Active button if not already active and not provisioned (linked devices only)
-    // The logic here decides if a "Set Active" button should appear alongside "Connect"
-    if (!isSelectedActive && !showProvisionButton) { 
+    // Add "Set Active" button if not selected active and not provisioning
+    if (!isSelectedActive && !showProvisionButton) {
       actionButtons.add(
         OutlinedButton(
-          onPressed: () => onConnect(device), // Reuse onConnect to mean "set active"
+          onPressed: () => onConnect(device),
           child: const Text('Set Active'),
         ),
       );
     }
 
-    // Add Provision button if flagged
+    // Add "Provision Device" button if flagged
     if (showProvisionButton && onProvision != null) {
       actionButtons.add(
         ElevatedButton(
           onPressed: onProvision,
-          child: const Text('Provision Device'),
           style: ElevatedButton.styleFrom(backgroundColor: Theme.of(context).primaryColor),
+          child: const Text('Provision Device'),
         ),
       );
     }
 
     return Card(
-      elevation: isSelectedActive ? 4 : 1, // Elevate if selected active
+      elevation: isSelectedActive ? 4 : 1,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: isSelectedActive
-            ? BorderSide(color: Theme.of(context).primaryColor, width: 2) // Highlight active device
+            ? BorderSide(color: Theme.of(context).primaryColor, width: 2)
             : BorderSide(color: Colors.grey.withOpacity(0.2)),
       ),
       color: cardColor,
@@ -128,16 +100,19 @@ class DeviceCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // Device name + active checkmark
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Expanded(
                   child: Text(
-                    device.name,
+                    device.platformName.isNotEmpty
+                        ? device.platformName
+                        : 'Unknown Device',
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                      color: textColor,
-                    ),
+                          fontWeight: FontWeight.bold,
+                          color: textColor,
+                        ),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -147,17 +122,13 @@ class DeviceCard extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             Text(
-              'ID: ${device.id}',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.grey.shade600),
-            ),
-            Text(
-              'MAC: ${device.macAddress}',
+              'ID: ${device.remoteId.str}',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.grey.shade600),
             ),
             const SizedBox(height: 8),
             statusIndicator,
             const SizedBox(height: 16),
-            Wrap( // Use Wrap for buttons to flow nicely
+            Wrap(
               spacing: 8.0,
               runSpacing: 8.0,
               children: actionButtons,

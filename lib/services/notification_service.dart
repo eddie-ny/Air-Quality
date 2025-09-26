@@ -1,9 +1,10 @@
-import 'dart:typed_data'; // Needed for Int64List
+// Needed for Int64List
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart'; // For debugPrint
 import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:permission_handler/permission_handler.dart'; // Add this dependency
+import '../models/air_quality_data.dart'; // Import your AirQualityData model
 
 class NotificationService {
   static final NotificationService _instance = NotificationService._internal();
@@ -18,6 +19,10 @@ class NotificationService {
       FlutterLocalNotificationsPlugin();
 
   bool _isInitialized = false;
+  
+  // Track sensor waiting notifications to avoid spam
+  DateTime? _lastSensorWaitingNotification;
+  static const Duration _sensorWaitingCooldown = Duration(minutes: 5);
 
   Future<void> init() async {
     debugPrint('NotificationService: init START');
@@ -58,7 +63,6 @@ class NotificationService {
       initializationSettings,
       onDidReceiveNotificationResponse: (NotificationResponse response) {
         debugPrint('NotificationService: Notification clicked: ${response.payload}');
-        // Add navigation logic here if needed
       },
     );
 
@@ -82,7 +86,6 @@ class NotificationService {
   Future<void> _createNotificationChannels() async {
     debugPrint('NotificationService: Creating notification channels...');
 
-    // Danger channel
     const AndroidNotificationChannel dangerChannel = AndroidNotificationChannel(
       'danger_channel',
       'Danger Alerts',
@@ -93,7 +96,6 @@ class NotificationService {
       showBadge: true,
     );
 
-    // Warning channel
     const AndroidNotificationChannel warningChannel = AndroidNotificationChannel(
       'warning_channel',
       'Warning Alerts', 
@@ -104,7 +106,6 @@ class NotificationService {
       showBadge: true,
     );
 
-    // Info channel
     const AndroidNotificationChannel infoChannel = AndroidNotificationChannel(
       'info_channel',
       'Information',
@@ -115,7 +116,6 @@ class NotificationService {
       showBadge: true,
     );
 
-    // Create the channels
     await flutterLocalNotificationsPlugin
         .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
         ?.createNotificationChannel(dangerChannel);
@@ -174,6 +174,40 @@ class NotificationService {
       type: NotificationType.info,
       payload: "test_notification",
     );
+  }
+
+  /// New method to show sensor waiting notification
+  Future<void> showSensorWaitingNotification({
+    String? deviceId,
+    bool playSound = false,
+    bool vibrate = false,
+  }) async {
+    final now = DateTime.now();
+    
+    // Check cooldown to prevent spam
+    if (_lastSensorWaitingNotification != null &&
+        now.difference(_lastSensorWaitingNotification!) < _sensorWaitingCooldown) {
+      debugPrint('NotificationService: Sensor waiting notification on cooldown');
+      return;
+    }
+
+    _lastSensorWaitingNotification = now;
+
+    String title = 'Waiting for Sensor Readings';
+    String body = deviceId != null
+        ? 'Device "$deviceId" connected but sensors are warming up. Please wait for readings to stabilize.'
+        : 'Device connected but sensors are warming up. Please wait for readings to stabilize.';
+
+    await showNotification(
+      title: title,
+      body: body,
+      type: NotificationType.info,
+      payload: 'sensor_waiting_${now.millisecondsSinceEpoch}',
+      playSound: playSound,
+      vibrate: vibrate,
+    );
+
+    debugPrint('NotificationService: Sensor waiting notification sent');
   }
 
   Future<void> showNotification({
@@ -251,7 +285,8 @@ class NotificationService {
           ledColor: const Color(0xFFFFC107),
           ledOnMs: 800,
           ledOffMs: 800,
-          sound: playSound ? const RawResourceAndroidNotificationSound('notification') : null,
+         sound: playSound ? null : null, // using default sound if playSound is true
+
         );
 
         iosDetails = DarwinNotificationDetails(
@@ -306,6 +341,89 @@ class NotificationService {
 
   Future<void> openNotificationSettings() async {
     await openAppSettings();
+  }
+
+  /// Updated method to send notifications for all gases above thresholds
+  /// Now checks for Rs == 0 and handles sensor waiting state
+  Future<void> notifyAllGasAlerts(AirQualityData data, {double? rs}) async {
+    // Check if Rs == 0 (sensors not ready)
+    if (rs != null && rs == 0) {
+      debugPrint('NotificationService: Rs = 0, showing sensor waiting notification');
+      await showSensorWaitingNotification();
+      return;
+    }
+
+    if (!data.isReliableForCalculations) {
+      debugPrint(
+          'NotificationService: Data is not reliable. Skipping notifications.');
+      return;
+    }
+
+    for (var entry in data.readings.entries) {
+      final gas = entry.value;
+      if (!gas.isValid) continue;
+
+      NotificationType type;
+      String status = gas.status.toLowerCase();
+
+      if (status == 'danger') {
+        type = NotificationType.danger;
+      } else if (status == 'warning') {
+        type = NotificationType.warning;
+      } else {
+        continue; // Skip safe gases
+      }
+
+      String title = '${gas.name.toUpperCase()} Alert';
+      String body = _buildNotificationBody(gas);
+
+      await showNotification(
+        title: title,
+        body: body,
+        type: type,
+        payload: '${gas.name}_${DateTime.now().millisecondsSinceEpoch}',
+      );
+    }
+  }
+
+  String _buildNotificationBody(GasReading gas) {
+    if (gas.status.toLowerCase() == 'danger') {
+      return 'Dangerous ${gas.name} levels detected!\n'
+          'Current: ${gas.value} ${gas.unit}, '
+          'Threshold: ${gas.dangerThreshold} ${gas.unit}\n'
+          '${_getGasRecommendation(gas)}';
+    } else if (gas.status.toLowerCase() == 'warning') {
+      return 'Warning: Elevated ${gas.name} levels.\n'
+          'Current: ${gas.value} ${gas.unit}, '
+          'Warning Threshold: ${gas.warningThreshold} ${gas.unit}\n'
+          '${_getGasRecommendation(gas)}';
+    } else {
+      return 'Safe ${gas.name} levels detected.';
+    }
+  }
+
+  String _getGasRecommendation(GasReading gas) {
+    switch (gas.name.toUpperCase()) {
+      case 'LPG':
+      case 'CH4':
+        return 'Explosive gas detected! Ventilate immediately and avoid sparks or flames.';
+      case 'CO':
+        return 'Carbon monoxide detected! Ensure proper ventilation and evacuate if necessary.';
+      case 'SMOKE':
+        return 'Smoke detected! Check for fire and ventilate the area.';
+      case 'NH3':
+        return 'Toxic ammonia levels! Evacuate and use protection if possible.';
+      case 'H2S':
+        return 'Toxic hydrogen sulfide detected! Use breathing protection and evacuate.';
+      default:
+        return 'Elevated gas detected. Take precautionary measures.';
+    }
+  }
+
+  /// Clear sensor waiting notification history
+  void clearSensorWaitingHistory() {
+    _lastSensorWaitingNotification = null;
+    debugPrint('NotificationService: Sensor waiting notification history cleared');
   }
 }
 

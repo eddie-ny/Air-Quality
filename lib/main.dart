@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'firebase_options.dart';
+import 'package:permission_handler/permission_handler.dart';
 
+import 'firebase_options.dart';
 import 'app.dart'; // Your main MaterialApp setup
 import 'providers/air_quality_provider.dart';
 import 'providers/settings_provider.dart';
@@ -13,106 +14,64 @@ import 'services/esp32_service.dart';
 import 'services/notification_service.dart';
 import 'helpers/air_quality_notification_helper.dart';
 
-void main() async {
+Future<void> main() async {
   debugPrint('main: App startup START');
   WidgetsFlutterBinding.ensureInitialized();
   debugPrint('main: WidgetsFlutterBinding initialized');
 
+  // Force portrait orientation
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
     DeviceOrientation.portraitDown,
   ]);
   debugPrint('main: Preferred orientations set');
 
-  debugPrint('main: Initializing Firebase...');
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  // Initialize Firebase
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   debugPrint('main: Firebase initialized');
 
-  // FIXED: Initialize notification services only once
-  debugPrint('main: Initializing notification services...');
-  await NotificationService().init();
+  // Initialize NotificationService singleton
+  final notificationService = NotificationService();
+  await notificationService.init();
   await AirQualityNotificationHelper().initialize();
   debugPrint('main: Notification services initialized');
+
+  // Request BLE & location permissions before any UI
+  await _requestPermissions();
 
   runApp(
     MultiProvider(
       providers: [
         // === SINGLETON SERVICES ===
-        // These are direct services without dependencies on other providers
-        
-        Provider<FirebaseService>(
-          create: (context) {
-            debugPrint('main: Creating FirebaseService...');
-            return FirebaseService();
-          },
-        ),
-        
-        Provider<ESP32Service>(
-          create: (context) {
-            debugPrint('main: Creating ESP32Service...');
-            return ESP32Service();
-          },
-        ),
-        
-        Provider<NotificationService>(
-          create: (context) {
-            debugPrint('main: Providing NotificationService singleton...');
-            return NotificationService(); // Returns the singleton instance
-          },
-        ),
+        Provider<FirebaseService>(create: (_) => FirebaseService()),
+        Provider<ESP32Service>(create: (_) => ESP32Service()),
+        Provider<NotificationService>.value(value: notificationService), // Use initialized singleton
 
         // === CHANGE NOTIFIER PROVIDERS ===
-        // These providers manage state and notify listeners
-        
-        // SettingsProvider - No dependencies, load first
         ChangeNotifierProvider<SettingsProvider>(
-          create: (context) {
-            debugPrint('main: Creating SettingsProvider...');
-            return SettingsProvider();
-          },
-          lazy: false, // Load settings immediately
+          create: (_) => SettingsProvider(),
+          lazy: false,
         ),
-
-        // AirQualityProvider - Depends on SettingsProvider + Services
         ChangeNotifierProxyProvider<SettingsProvider, AirQualityProvider>(
           create: (context) {
-            debugPrint('main: Creating AirQualityProvider with dependencies...');
             final settingsProvider = Provider.of<SettingsProvider>(context, listen: false);
             final firebaseService = Provider.of<FirebaseService>(context, listen: false);
             final esp32Service = Provider.of<ESP32Service>(context, listen: false);
-            final notificationService = Provider.of<NotificationService>(context, listen: false);
-            
             return AirQualityProvider(
               settingsProvider,
               firebaseService,
               esp32Service,
-              notificationService,
+              notificationService, // pass same instance
             );
           },
-          update: (context, settingsProvider, previousAirQualityProvider) {
-            // Return the existing provider - it already listens to SettingsProvider
-            debugPrint('main: SettingsProvider updated, maintaining AirQualityProvider...');
-            return previousAirQualityProvider!;
-          },
+          update: (_, __, previous) => previous!,
           lazy: false,
         ),
-
-        // DeviceProvider - Depends on Services only (simplified dependency)
         ChangeNotifierProvider<DeviceProvider>(
           create: (context) {
-            debugPrint('main: Creating DeviceProvider...');
             final esp32Service = Provider.of<ESP32Service>(context, listen: false);
             final firebaseService = Provider.of<FirebaseService>(context, listen: false);
-            
-            return DeviceProvider(
-              esp32Service,
-              firebaseService,
-              // Note: If DeviceProvider needs to communicate with AirQualityProvider,
-              // this should be handled through UI callbacks or a separate coordination layer
-              // rather than direct dependency injection to avoid circular dependencies
-            );
+            return DeviceProvider(esp32Service, firebaseService);
           },
           lazy: false,
         ),
@@ -123,20 +82,44 @@ void main() async {
   debugPrint('main: runApp completed');
 }
 
-// Optional: Helper class to coordinate between providers if needed
-// This can be used in UI widgets to bridge communication between providers
+/// Request BLE & location permissions
+Future<void> _requestPermissions() async {
+  final statuses = await [
+    Permission.bluetoothScan,
+    Permission.bluetoothConnect,
+    Permission.bluetoothAdvertise,
+    Permission.locationWhenInUse,
+    Permission.location,
+    Permission.notification, // add notification permission
+  ].request();
+
+  final allGranted = statuses.values.every((status) => status.isGranted);
+  if (!allGranted) {
+    debugPrint('Permissions not granted! Some features may not work.');
+  } else {
+    debugPrint('All required BLE, location & notification permissions granted.');
+  }
+}
+
+/// Optional helper to coordinate between providers if needed
 class ProviderCoordinator {
   static void connectDeviceToAirQuality(
-    BuildContext context, 
-    String deviceId, 
+    BuildContext context,
+    String deviceId,
     String? macAddress,
   ) {
-    final airQualityProvider = Provider.of<AirQualityProvider>(context, listen: false);
+    final airQualityProvider = Provider.of<AirQualityProvider>(
+      context,
+      listen: false,
+    );
     airQualityProvider.setActiveDevice(deviceId, macAddress);
   }
-  
+
   static void clearActiveDevice(BuildContext context) {
-    final airQualityProvider = Provider.of<AirQualityProvider>(context, listen: false);
+    final airQualityProvider = Provider.of<AirQualityProvider>(
+      context,
+      listen: false,
+    );
     airQualityProvider.clearActiveDevice();
   }
 }

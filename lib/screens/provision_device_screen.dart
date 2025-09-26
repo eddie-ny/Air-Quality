@@ -1,13 +1,12 @@
 // lib/screens/provision_device_screen.dart
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:flutter_blue_plus/flutter_blue_plus.dart'; // Import BluetoothDevice type
-import '../providers/device_provider.dart'; // Import your DeviceProvider
+import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:permission_handler/permission_handler.dart';
+import '../providers/device_provider.dart';
 
 class ProvisionDeviceScreen extends StatefulWidget {
-  // This constructor allows passing a pre-scanned BluetoothDevice
-  // if the user initiated provisioning from the DeviceScreen.
-  final BluetoothDevice? device; 
+  final BluetoothDevice? device;
 
   const ProvisionDeviceScreen({Key? key, this.device}) : super(key: key);
 
@@ -16,214 +15,311 @@ class ProvisionDeviceScreen extends StatefulWidget {
 }
 
 class _ProvisionDeviceScreenState extends State<ProvisionDeviceScreen> {
-  // --- Text controllers for user input ---
   final TextEditingController _wifiSsidController = TextEditingController();
   final TextEditingController _wifiPassController = TextEditingController();
-  final TextEditingController _firebaseHostController = TextEditingController();
-  final TextEditingController _firebaseApiKeyController = TextEditingController();
-
-  // --- Form validation key ---
   final _formKey = GlobalKey<FormState>();
 
-  // --- Currently selected BluetoothDevice for provisioning ---
   BluetoothDevice? _selectedDevice;
 
   @override
   void initState() {
     super.initState();
-    // If a device was passed to the screen (e.g., from a scan result in DeviceScreen),
-    // pre-select it.
     _selectedDevice = widget.device;
 
-    // --- Optional: Pre-fill Firebase credentials for convenience ---
-    // This assumes you know your project's Firebase RTDB URL and Web API Key.
-    // Replace with your actual values if you want them to auto-fill.
-    _firebaseHostController.text = "air-quality-60dbc.firebaseio.com"; // YOUR FIREBASE PROJECT ID
-    _firebaseApiKeyController.text = "AIzaSyAarSBnNMC9IK9iazkRYr0PBLpb7OmvCf8"; // YOUR FIREBASE WEB API KEY
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await _requestPermissions();
+    });
   }
 
   @override
   void dispose() {
-    // --- Dispose controllers to prevent memory leaks ---
     _wifiSsidController.dispose();
     _wifiPassController.dispose();
-    _firebaseHostController.dispose();
-    _firebaseApiKeyController.dispose();
     super.dispose();
   }
 
-  // --- Function to scan for BLE devices and allow selection ---
-  void _scanAndSelectDevice() async {
-    final provider = Provider.of<DeviceProvider>(context, listen: false);
-    await provider.scanForDevices(); // Trigger BLE scan
+  Future<bool> _requestPermissions() async {
+    final statuses = await [
+      Permission.bluetoothScan,
+      Permission.bluetoothConnect,
+      Permission.bluetoothAdvertise,
+      Permission.locationWhenInUse,
+      Permission.location,
+    ].request();
 
-    // --- Show a bottom sheet with scanned devices ---
-    if (provider.availableDevices.isNotEmpty) {
-      showModalBottomSheet(
-        context: context,
-        builder: (ctx) {
-          return ListView.builder(
-            itemCount: provider.availableDevices.length,
-            itemBuilder: (ctx, index) {
-              final device = provider.availableDevices[index];
-              return ListTile(
-                title: Text(device.platformName.isNotEmpty ? device.platformName : 'Unknown Device'),
-                subtitle: Text(device.remoteId.str),
-                onTap: () {
-                  setState(() {
-                    _selectedDevice = device; // Set the selected device
-                  });
-                  Navigator.pop(ctx); // Close the bottom sheet
-                },
-              );
-            },
-          );
-        },
-      );
-    } else {
-      // --- Feedback if no devices found ---
+    final allGranted = statuses.values.every((status) => status.isGranted);
+    if (!allGranted && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No BLE devices found. Make sure your ESP32 is in provisioning mode (e.g., just powered on).')),
+        const SnackBar(
+          content: Text(
+            'Bluetooth and location permissions are required to connect to the ESP32.',
+          ),
+        ),
       );
     }
+    return allGranted;
   }
 
-  // --- Function to initiate the device provisioning process ---
-  void _provisionDevice() async {
-    // --- Validate form inputs ---
-    if (!_formKey.currentState!.validate()) {
-      return; // Form is not valid, show errors
-    }
-    // --- Ensure a device is selected ---
-    if (_selectedDevice == null) {
+  void _scanAndSelectDevice() async {
+    if (!await _requestPermissions()) return;
+
+    final provider = Provider.of<DeviceProvider>(context, listen: false);
+    await provider.scanForDevices();
+
+    final devices = provider.availableDevices;
+    final connected = provider.getConnectedDevice(); // <-- must return BluetoothDevice?
+
+    if (devices.isEmpty && connected == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select a device to provision.')),
+        const SnackBar(
+          content: Text(
+              'No BLE devices found. Ensure your ESP32 is powered on and advertising.'),
+        ),
       );
       return;
     }
 
-    final provider = Provider.of<DeviceProvider>(context, listen: false);
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (connected != null)
+                ListTile(
+                  leading: const Icon(Icons.bluetooth_connected),
+                  title: Text(
+                    connected.platformName.isNotEmpty
+                        ? connected.platformName
+                        : 'Connected Device',
+                  ),
+                  subtitle: Text(connected.remoteId.str),
+                  onTap: () {
+                    setState(() => _selectedDevice = connected);
+                    Navigator.pop(ctx);
+                  },
+                ),
+              if (connected != null) const Divider(height: 1),
+              Expanded(
+                child: ListView.builder(
+                  itemCount: devices.length,
+                  itemBuilder: (ctx, i) {
+                    final dev = devices[i]; // wrap Device → BluetoothDevice
+                    return ListTile(
+                      leading: const Icon(Icons.bluetooth),
+                      title: Text(
+                        dev.platformName.isNotEmpty
+                            ? dev.platformName
+                            : 'Unknown Device',
+                      ),
+                      subtitle: Text(dev.remoteId.str),
+                      onTap: () {
+                        setState(() => _selectedDevice = dev);
+                        Navigator.pop(ctx);
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 
-    // --- Call the DeviceProvider's provisioning method ---
-    // This method handles connecting to BLE, writing credentials, and saving to Firebase.
-    final bool success = await provider.provisionNewDevice(
-      _selectedDevice!, // The selected BluetoothDevice
+  void _provisionDevice() async {
+    if (!_formKey.currentState!.validate()) return;
+
+    if (!await _requestPermissions()) return;
+
+    final provider = Provider.of<DeviceProvider>(context, listen: false);
+    final device = provider.getConnectedDevice() ?? _selectedDevice;
+
+    if (device == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please connect/select a BLE device.')),
+      );
+      return;
+    }
+
+    final success = await provider.provisionNewDevice(
+      device,
       _wifiSsidController.text,
       _wifiPassController.text,
-      _firebaseHostController.text,
-      _firebaseApiKeyController.text,
+      "",
+      "",
+      context: context,
     );
 
-    // --- Provide feedback to the user ---
-    if (success) {
+    if (success && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Device provisioned successfully! The ESP32 should now connect to WiFi and Firebase.')),
+        const SnackBar(content: Text('Device provisioned successfully!')),
       );
-      // Navigate back to the DeviceScreen after successful provisioning
       Navigator.of(context).pop();
-    } else {
+    } else if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to provision device: ${provider.error}')),
+        SnackBar(content: Text('Provisioning failed: ${provider.error}')),
       );
     }
   }
 
+  void _sendSsid() async {
+    if (_wifiSsidController.text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter Wi-Fi SSID first.')),
+      );
+      return;
+    }
+
+    if (!await _requestPermissions()) return;
+
+    final provider = Provider.of<DeviceProvider>(context, listen: false);
+    final device = provider.getConnectedDevice() ?? _selectedDevice;
+
+    if (device == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please connect/select a BLE device.')),
+      );
+      return;
+    }
+
+    final success = await provider.sendSsidToDevice(
+      device,
+      _wifiSsidController.text,
+      context: context,
+    );
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(success
+            ? 'SSID sent successfully!'
+            : 'Failed to send SSID: ${provider.error}'),
+      ),
+    );
+  }
+
+  void _sendPassword() async {
+    if (_wifiPassController.text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter Wi-Fi password first.')),
+      );
+      return;
+    }
+
+    if (!await _requestPermissions()) return;
+
+    final provider = Provider.of<DeviceProvider>(context, listen: false);
+    final device = provider.getConnectedDevice() ?? _selectedDevice;
+
+    if (device == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please connect/select a BLE device.')),
+      );
+      return;
+    }
+
+    final success = await provider.sendPasswordToDevice(
+      device,
+      _wifiPassController.text,
+      context: context,
+    );
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(success
+            ? 'Password sent successfully!'
+            : 'Failed to send password: ${provider.error}'),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    // --- Listen to DeviceProvider for provisioning status updates ---
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Provision New Device'),
-      ),
+      appBar: AppBar(title: const Text('Provision New Device')),
       body: Consumer<DeviceProvider>(
         builder: (context, provider, child) {
+          if (provider.isProvisioning) {
+            return Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 16),
+                  Text(provider.provisioningStatus),
+                  if (provider.error.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        'Error: ${provider.error}',
+                        style: const TextStyle(color: Colors.red),
+                      ),
+                    ),
+                ],
+              ),
+            );
+          }
+
+          final connected = provider.getConnectedDevice();
+
           return SingleChildScrollView(
             padding: const EdgeInsets.all(16.0),
             child: Form(
-              key: _formKey, // Attach form key for validation
+              key: _formKey,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // --- Device Selection Section ---
                   ListTile(
                     title: const Text('Selected BLE Device'),
-                    subtitle: Text(_selectedDevice?.platformName.isNotEmpty == true 
-                                   ? _selectedDevice!.platformName 
-                                   : 'No device selected (Tap to scan)'),
+                    subtitle: Text(
+                      connected != null
+                          ? (connected.platformName.isNotEmpty
+                              ? connected.platformName
+                              : 'Connected Device')
+                          : (_selectedDevice?.platformName.isNotEmpty == true
+                              ? _selectedDevice!.platformName
+                              : 'No device selected (Tap to scan)'),
+                    ),
                     trailing: const Icon(Icons.chevron_right),
-                    onTap: _scanAndSelectDevice, // Trigger scan and selection
+                    onTap: _scanAndSelectDevice,
                   ),
                   const SizedBox(height: 24),
-
-                  // --- Wi-Fi Credentials Input ---
                   TextFormField(
                     controller: _wifiSsidController,
                     decoration: const InputDecoration(
-                      labelText: 'Wi-Fi Network Name (SSID)',
+                      labelText: 'Wi-Fi SSID',
                       border: OutlineInputBorder(),
                     ),
-                    validator: (value) => value!.isEmpty ? 'Please enter Wi-Fi SSID' : null,
+                    validator: (v) =>
+                        v == null || v.isEmpty ? 'Enter Wi-Fi SSID' : null,
+                  ),
+                  const SizedBox(height: 8),
+                  ElevatedButton(
+                    onPressed: _sendSsid,
+                    child: const Text('Send SSID'),
                   ),
                   const SizedBox(height: 16),
                   TextFormField(
                     controller: _wifiPassController,
                     decoration: const InputDecoration(
-                      labelText: 'Wi-Fi Password (Optional for open networks)',
+                      labelText: 'Wi-Fi Password',
                       border: OutlineInputBorder(),
                     ),
-                    obscureText: true, // Hide password input
+                    obscureText: true,
                   ),
-                  const SizedBox(height: 24),
-
-                  // --- Firebase Credentials Input ---
-                  TextFormField(
-                    controller: _firebaseHostController,
-                    decoration: const InputDecoration(
-                      labelText: 'Firebase Realtime Database Host URL',
-                      hintText: 'e.g., your-project-id.firebaseio.com',
-                      border: OutlineInputBorder(),
-                    ),
-                    validator: (value) => value!.isEmpty ? 'Please enter Firebase Host URL' : null,
-                  ),
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: _firebaseApiKeyController,
-                    decoration: const InputDecoration(
-                      labelText: 'Firebase Web API Key',
-                      hintText: 'e.g., AIzaSy...',
-                      border: OutlineInputBorder(),
-                    ),
-                    validator: (value) => value!.isEmpty ? 'Please enter Firebase API Key' : null,
-                    obscureText: true, // Treat API key as sensitive
-                  ),
-                  const SizedBox(height: 24),
-
-                  // --- Provisioning Status Display ---
-                  if (provider.isProvisioning) ...[
-                    const LinearProgressIndicator(), // Show progress bar
-                    const SizedBox(height: 8),
-                    Text(provider.provisioningStatus, textAlign: TextAlign.center), // Display status message
-                    const SizedBox(height: 16),
-                  ],
-
-                  // --- Provision Button ---
+                  const SizedBox(height: 8),
                   ElevatedButton(
-                    onPressed: provider.isProvisioning ? null : _provisionDevice, // Disable during provisioning
-                    style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      textStyle: const TextStyle(fontSize: 18),
-                    ),
-                    child: const Text('Start Provisioning'),
+                    onPressed: _sendPassword,
+                    child: const Text('Send Password'),
                   ),
-                  const SizedBox(height: 16),
-
-                  // --- Error Display ---
-                  if (provider.error.isNotEmpty)
-                    Text(
-                      'Error: ${provider.error}',
-                      style: const TextStyle(color: Colors.red),
-                      textAlign: TextAlign.center,
-                    ),
+                  const SizedBox(height: 24),
+                  ElevatedButton.icon(
+                    onPressed: _provisionDevice,
+                    icon: const Icon(Icons.check),
+                    label: const Text('Provision Device'),
+                  ),
                 ],
               ),
             ),

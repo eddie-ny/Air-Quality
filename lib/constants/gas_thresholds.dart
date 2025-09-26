@@ -63,42 +63,52 @@ class GasThresholds {
   };
 
   // Gas sensor calculation formulas
-  static num calculatePPM_MQ2_LPG(double Rs, double R0) {
-    if (R0 == 0) return 0.0;
-    // MQ2 formula for LPG: PPM = a * (Rs/R0)^b where a=987.99, b=-2.95
-    return 987.99 * pow(Rs / R0, -2.95); 
-  }
+  // ------------------------------
+  // Add MQ5 formulas instead
+static num calculatePPM_MQ5_LPG(double Rs, double R0) {
+  if (R0 == 0) return 0.0;
+  // MQ5 typical LPG curve: PPM = a * (Rs/R0)^b
+  // Example coefficients from datasheet: a=1000, b=-2.7 (approximate)
+  return 1000 * pow(Rs / R0, -2.7);
+}
 
-  static num calculatePPM_MQ2_CO(double Rs, double R0) {
-    if (R0 == 0) return 0.0;
-    // MQ2 formula for CO: different curve
-    return 1000 * pow(Rs / R0, -1.5);
-  }
+static num calculatePPM_MQ5_CH4(double Rs, double R0) {
+  if (R0 == 0) return 0.0;
+  // Methane (CH4) detection curve for MQ5, approx values
+  return 1200 * pow(Rs / R0, -2.6);
+}
 
-  static num calculatePPM_MQ2_SMOKE(double Rs, double R0) {
-    if (R0 == 0) return 0.0;
-    // MQ2 formula for smoke detection
-    return 3000 * pow(Rs / R0, -2.0);
-  }
+static num calculatePPM_MQ5_CO(double Rs, double R0) {
+  if (R0 == 0) return 0.0;
+  // Carbon monoxide curve for MQ5 (approx)
+  return 800 * pow(Rs / R0, -1.7);
+}
 
+  // MQ9 formulas
   static num calculatePPM_MQ9_CO(double Rs, double R0) {
     if (R0 == 0) return 0.0;
-    // MQ9 formula for CO: More sensitive and accurate for CO detection than MQ2
-    // Based on MQ9 datasheet characteristics for CO sensing
-    // Typical curve: PPM = 613.9 * (Rs/R0)^(-1.179)
+    // MQ9 formula for CO: Based on datasheet curve
+    // PPM = 613.9 * (Rs/R0)^(-1.179)
     double ratio = Rs / R0;
     return 613.9 * pow(ratio, -1.179);
   }
 
+  static num calculatePPM_MQ9_CH4(double Rs, double R0) {
+    if (R0 == 0) return 0.0;
+    // MQ9 formula for Methane (CH4) sensing
+    // Typical curve: PPM = 3000 * (Rs/R0)^(-2.0) (placeholder if no exact datasheet)
+    double ratio = Rs / R0;
+    return 3000 * pow(ratio, -2.0);
+  }
+
+  // MQ135 formulas (unchanged)
   static num calculatePPM_MQ135_CO2(double Rs, double R0) {
     if (R0 == 0) return 0.0;
-    // MQ135 formula for CO2
     return 116.6020682 * pow(Rs / R0, -2.769034857);
   }
 
   static num calculatePPM_MQ135_NH3(double Rs, double R0) {
     if (R0 == 0) return 0.0;
-    // MQ135 formula for NH3
     return 102.2 * pow(Rs / R0, -2.473);
   }
 
@@ -183,7 +193,7 @@ class GasThresholds {
     }
   }
 
-  // Private helper methods
+  // Private helper methods (unchanged)
   static String _getDangerRecommendation(Map<String, double> gasReadings) {
     List<String> dangerousGases = [];
     
@@ -195,7 +205,6 @@ class GasThresholds {
 
     if (dangerousGases.isEmpty) return 'DANGER: Hazardous air detected! Evacuate immediately.';
 
-    // Priority recommendations based on most dangerous gases
     if (dangerousGases.contains('CO')) {
       return 'DANGER: Deadly carbon monoxide levels! Evacuate immediately and seek medical attention.';
     } else if (dangerousGases.contains('H2S')) {
@@ -234,7 +243,7 @@ class GasThresholds {
       case 'CH4': return 'DANGER: Explosive methane! Evacuate immediately. No electrical devices or flames.';
       case 'H2S': return 'DANGER: Toxic hydrogen sulfide! Evacuate with breathing protection.';
       case 'O3': return 'DANGER: Hazardous ozone levels! Use masks and evacuate if symptoms occur.';
-      case 'NO2': return 'DANGER: Dangerous nitrogen dioxide! Use masks and evacuate if symptoms occur.';
+      case 'NO2': return 'DANGER: Dangerous nitrogen dioxide! Use masks and evacuate.';
       case 'VOC': return 'DANGER: Dangerous volatile compounds! Evacuate and use breathing protection.';
       case 'NH3': return 'DANGER: Toxic ammonia! Evacuate immediately with breathing protection.';
       case 'SO2': return 'DANGER: Toxic sulfur dioxide! Evacuate with breathing protection.';

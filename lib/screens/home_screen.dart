@@ -1,3 +1,5 @@
+
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../components/air_quality_card.dart';
@@ -36,40 +38,33 @@ class _HomeScreenState extends State<HomeScreen> {
     ];
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final deviceProvider =
-          Provider.of<DeviceProvider>(context, listen: false);
-      final airQualityProvider =
-          Provider.of<AirQualityProvider>(context, listen: false);
+      final deviceProvider = Provider.of<DeviceProvider>(context, listen: false);
+      final airQualityProvider = Provider.of<AirQualityProvider>(context, listen: false);
 
+      // Listener: fires whenever the selected device changes
       _deviceListener = () {
-        debugPrint(
-            'HomeScreen: DeviceProvider state changed. Informing AirQualityProvider.');
-
         final String? selectedId = deviceProvider.selectedActiveDeviceId;
         if (selectedId != null && selectedId.isNotEmpty) {
           airQualityProvider.setActiveDevice(selectedId);
           airQualityProvider.fetchLatestData();
         }
       };
-
       deviceProvider.addListener(_deviceListener);
 
-      if (deviceProvider.selectedActiveDeviceId != null &&
-          deviceProvider.selectedActiveDeviceId!.isNotEmpty) {
-        airQualityProvider.setActiveDevice(
-            deviceProvider.selectedActiveDeviceId);
+      // Restore active device on startup
+      final String? startupDeviceId = deviceProvider.selectedActiveDeviceId;
+      if (startupDeviceId != null && startupDeviceId.isNotEmpty) {
+        airQualityProvider.setActiveDevice(startupDeviceId);
         airQualityProvider.fetchLatestData();
       } else {
-        debugPrint(
-            'HomeScreen: No active device selected on startup. Dashboard will show no data.');
+        debugPrint('HomeScreen: No active device selected on startup.');
       }
     });
   }
 
   @override
   void dispose() {
-    Provider.of<DeviceProvider>(context, listen: false)
-        .removeListener(_deviceListener);
+    Provider.of<DeviceProvider>(context, listen: false).removeListener(_deviceListener);
     super.dispose();
   }
 
@@ -88,21 +83,14 @@ class _HomeScreenState extends State<HomeScreen> {
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedIndex,
         onDestinationSelected: (index) {
-          setState(() {
-            _selectedIndex = index;
-            final deviceProvider =
-                Provider.of<DeviceProvider>(context, listen: false);
-            final airQualityProvider =
-                Provider.of<AirQualityProvider>(context, listen: false);
+          setState(() => _selectedIndex = index);
 
-            if (index == 0) {
-              airQualityProvider.fetchLatestData();
-            } else if (index == 1) {
-              airQualityProvider.fetchHistoryData();
-            } else if (index == 2) {
-              deviceProvider.scanForDevices();
-            }
-          });
+          final deviceProvider = Provider.of<DeviceProvider>(context, listen: false);
+          final airQualityProvider = Provider.of<AirQualityProvider>(context, listen: false);
+
+          if (index == 0) airQualityProvider.fetchLatestData();
+          else if (index == 1) airQualityProvider.fetchHistoryData();
+          else if (index == 2) deviceProvider.scanForDevices();
         },
         destinations: const [
           NavigationDestination(
@@ -133,16 +121,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
 class DashboardTab extends StatefulWidget {
   final VoidCallback onGoToDeviceSetup;
-  const DashboardTab({
-    Key? key,
-    required this.onGoToDeviceSetup,
-  }) : super(key: key);
+  const DashboardTab({Key? key, required this.onGoToDeviceSetup}) : super(key: key);
 
   @override
   State<DashboardTab> createState() => _DashboardTabState();
 }
 
 class _DashboardTabState extends State<DashboardTab> {
+  static const List<String> _specificGases = ['CO', 'LPG', 'CH4', 'lpg'];
+
   @override
   Widget build(BuildContext context) {
     return Consumer2<DeviceProvider, AirQualityProvider>(
@@ -150,39 +137,7 @@ class _DashboardTabState extends State<DashboardTab> {
         final String? activeDeviceId = airQualityProvider.activeDeviceId;
 
         if (activeDeviceId == null || activeDeviceId.isEmpty) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.devices_other,
-                      size: 60, color: Colors.grey),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'No active device selected.',
-                    textAlign: TextAlign.center,
-                    style:
-                        TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Please go to the Device tab to select or provision a device to monitor its air quality.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 14, color: Colors.grey),
-                  ),
-                  const SizedBox(height: 24),
-                  ElevatedButton.icon(
-                    onPressed: () {
-                      widget.onGoToDeviceSetup();
-                    },
-                    icon: const Icon(Icons.add),
-                    label: const Text('Go to Device Setup'),
-                  ),
-                ],
-              ),
-            ),
-          );
+          return _buildNoDeviceUI();
         }
 
         return SafeArea(
@@ -206,14 +161,8 @@ class _DashboardTabState extends State<DashboardTab> {
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
                           colors: [
-                            Theme.of(context)
-                                .colorScheme
-                                .primary
-                                .withOpacity(0.7),
-                            Theme.of(context)
-                                .colorScheme
-                                .primary
-                                .withOpacity(0.5),
+                            Theme.of(context).colorScheme.primary.withOpacity(0.7),
+                            Theme.of(context).colorScheme.primary.withOpacity(0.5),
                           ],
                         ),
                       ),
@@ -238,24 +187,14 @@ class _DashboardTabState extends State<DashboardTab> {
                         const SizedBox(height: 24),
                         Text(
                           'Current Air Quality',
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleLarge
-                              ?.copyWith(
-                                fontWeight: FontWeight.bold,
-                              ),
+                          style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 8),
                         _buildAirQualityCard(context, airQualityProvider),
                         const SizedBox(height: 24),
                         Text(
                           'Detected Substances',
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleLarge
-                              ?.copyWith(
-                                fontWeight: FontWeight.bold,
-                              ),
+                          style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 8),
                         _buildGasReadingsList(context, airQualityProvider),
@@ -271,127 +210,132 @@ class _DashboardTabState extends State<DashboardTab> {
     );
   }
 
+  Widget _buildNoDeviceUI() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.devices_other, size: 60, color: Colors.grey),
+            const SizedBox(height: 16),
+            const Text(
+              'No active device selected.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Please go to the Device tab to select or provision a device to monitor its air quality.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 14, color: Colors.grey),
+            ),
+            const SizedBox(height: 24),
+            ElevatedButton.icon(
+              onPressed: () => widget.onGoToDeviceSetup(),
+              icon: const Icon(Icons.add),
+              label: const Text('Go to Device Setup'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildStatusBanner(BuildContext context, AirQualityProvider provider) {
     final data = provider.currentData;
 
-    if (provider.isLoading) {
-      return const Center(child: CircularProgressIndicator());
-    }
+    if (provider.isLoading) return const Center(child: CircularProgressIndicator());
 
     if (provider.error.isNotEmpty) {
-      return StatusBanner(
-        status: 'error',
-        message: 'Error loading data',
-        details: provider.error,
-      );
+      return StatusBanner(status: 'error', message: 'Error loading data', details: provider.error);
     }
 
-    if (data == null ||
-        data.overallStatus == null ||
-        data.recommendation == null) {
-      return const StatusBanner(
-        status: 'unknown',
-        message: 'No Data Available',
-        details: 'Waiting for sensor data...',
-      );
+    if (data != null && data.rs == 0) {
+      return const StatusBanner(status: 'safe', message: 'Safe', details: 'Air quality is within safe levels');
     }
 
-    return StatusBanner(
-      status: data.overallStatus!.toLowerCase(),
-      message: data.overallStatus!,
-      details: data.recommendation!,
-    );
+    if (data == null || data.overallStatus == null || data.recommendation == null) {
+      return const StatusBanner(status: 'unknown', message: 'No Data Available', details: 'Waiting for sensor data...');
+    }
+
+    return StatusBanner(status: data.overallStatus!.toLowerCase(), message: data.overallStatus!, details: data.recommendation!);
   }
 
-  Widget _buildAirQualityCard(
-      BuildContext context, AirQualityProvider provider) {
+  Widget _buildAirQualityCard(BuildContext context, AirQualityProvider provider) {
     final data = provider.currentData;
 
-    if (provider.isLoading) {
-      return const SizedBox(
-        height: 100,
-        child: Center(child: CircularProgressIndicator()),
-      );
-    }
+    if (provider.isLoading) return const SizedBox(height: 100, child: Center(child: CircularProgressIndicator()));
 
-    if (data == null || data.overallStatus == null) {
-      return const SizedBox(
-        height: 100,
-        child: Center(
-          child: Text('No air quality data available'),
-        ),
-      );
-    }
+    if (data != null && data.rs == 0) return AirQualityCard(status: 'Safe', timestamp: DateTime.now());
 
-    return AirQualityCard(
-      status: data.overallStatus!,
-      timestamp: data.timestamp,
-    );
+    if (data == null || data.overallStatus == null) return const SizedBox(height: 100, child: Center(child: Text('No air quality data available')));
+
+    return AirQualityCard(status: data.overallStatus!, timestamp: data.timestamp);
   }
 
-  Widget _buildGasReadingsList(
-      BuildContext context, AirQualityProvider provider) {
+  Widget _buildGasReadingsList(BuildContext context, AirQualityProvider provider) {
     final data = provider.currentData;
 
-    if (provider.isLoading) {
-      return const SizedBox(
-        height: 100,
-        child: Center(child: CircularProgressIndicator()),
-      );
-    }
+    if (provider.isLoading) return const SizedBox(height: 100, child: Center(child: CircularProgressIndicator()));
 
     if (data == null) {
-      return Container(
-        height: 100,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: Theme.of(context).colorScheme.outline.withOpacity(0.3),
-          ),
-        ),
-        child: const Text('No gas readings available'),
-      );
+      return _buildNoGasDataContainer('No gas readings available');
     }
 
-    final Map<String, GasReading> readings = data.readings ?? {};
-
-    if (readings.isEmpty) {
-      if (data.ppm != null && data.overallStatus != null) {
-        final primaryGasType = provider.primaryGasType;
-        final thresholds = GasThresholds.thresholds[primaryGasType];
-
+    if (data.rs == 0) {
+      final Map<String, GasReading> filteredSafeReadings = {};
+      for (String gasName in _specificGases) {
+        final thresholds = GasThresholds.thresholds[gasName];
         if (thresholds != null) {
-          final fallbackReading = GasReading(
-            name: primaryGasType,
-            value: data.ppm!,
+          filteredSafeReadings[gasName] = GasReading(
+            name: gasName,
+            value: 0,
             unit: 'ppm',
-            status: data.overallStatus!,
+            status: 'Safe',
             safeThreshold: thresholds['safe']!,
             warningThreshold: thresholds['warning']!,
             dangerThreshold: thresholds['danger']!,
           );
-
-          final fallbackReadings = {primaryGasType: fallbackReading};
-          return GasReadingsList(readings: fallbackReadings);
         }
       }
-
-      return Container(
-        height: 100,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: Theme.of(context).colorScheme.outline.withOpacity(0.3),
-          ),
-        ),
-        child: const Text('No specific gas readings available'),
-      );
+      return GasReadingsList(readings: filteredSafeReadings);
     }
+
+    final readings = data.readings ?? {};
+    if (readings.isEmpty && data.ppm != null && data.overallStatus != null) {
+      final primaryGasType = provider.primaryGasType;
+      final thresholds = GasThresholds.thresholds[primaryGasType];
+      if (thresholds != null) {
+        final fallbackReading = GasReading(
+          name: primaryGasType,
+          value: data.ppm!,
+          unit: 'ppm',
+          status: data.overallStatus!,
+          safeThreshold: thresholds['safe']!,
+          warningThreshold: thresholds['warning']!,
+          dangerThreshold: thresholds['danger']!,
+        );
+        return GasReadingsList(readings: {primaryGasType: fallbackReading});
+      }
+    }
+
+    if (readings.isEmpty) return _buildNoGasDataContainer('No specific gas readings available');
 
     return GasReadingsList(readings: readings);
   }
+
+  Widget _buildNoGasDataContainer(String message) {
+    return Container(
+      height: 100,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Theme.of(context).colorScheme.outline.withOpacity(0.3)),
+      ),
+      child: Text(message),
+    );
+  }
 }
+

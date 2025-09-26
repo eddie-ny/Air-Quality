@@ -1,6 +1,5 @@
 // lib/providers/device_provider.dart
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -9,7 +8,6 @@ import '../models/device.dart';
 import '../services/esp32_service.dart';
 import '../services/firebase_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:uuid/uuid.dart';
 import 'package:provider/provider.dart';
 import '../providers/air_quality_provider.dart';
 
@@ -31,23 +29,6 @@ class DeviceProvider with ChangeNotifier {
 
   String? _selectedActiveDeviceId;
 
-  Device? get connectedDevice {
-    if (_connectedBleDevice == null) return null;
-    return Device.fromBluetoothDevice(
-  _connectedBleDevice!,
-  status: ConnectionStatus.connected,
-);
-
-  }
-
-  List<BluetoothDevice> get availableDevices => _availableBleDevices;
-  bool get isScanning => _isScanning;
-  String get error => _error;
-  bool get isProvisioning => _isProvisioning;
-  String get provisioningStatus => _provisioningStatus;
-  Map<String, Device> get userDevices => _userDevices;
-  String? get selectedActiveDeviceId => _selectedActiveDeviceId;
-
   DeviceProvider(this._esp32Service, this._firebaseService) {
     debugPrint('DeviceProvider: Initializing DeviceProvider.');
     _auth.authStateChanges().listen((User? user) {
@@ -61,16 +42,38 @@ class DeviceProvider with ChangeNotifier {
     });
   }
 
+  // Public accessor that returns a Device (app model) built from the connected BLE device
+  Device? get connectedDevice {
+    if (_connectedBleDevice == null) return null;
+    return Device.fromBluetoothDevice(
+      _connectedBleDevice!,
+      status: ConnectionStatus.connected,
+    );
+  }
+
+  // Low-level getter for the raw BluetoothDevice (used by UI/provision screens)
+  BluetoothDevice? getConnectedDevice() => _connectedBleDevice;
+
+  List<BluetoothDevice> get availableDevices => _availableBleDevices;
+  bool get isScanning => _isScanning;
+  String get error => _error;
+  bool get isProvisioning => _isProvisioning;
+  String get provisioningStatus => _provisioningStatus;
+  Map<String, Device> get userDevices => _userDevices;
+  String? get selectedActiveDeviceId => _selectedActiveDeviceId;
+
   StreamSubscription? _userDevicesSubscription;
   void _listenToUserDevices(String userId) {
     _userDevicesSubscription?.cancel();
-    _userDevicesSubscription = _firebaseService.getUserDevices(userId).listen((deviceListMaps) {
+    _userDevicesSubscription =
+        _firebaseService.getUserDevices(userId).listen((deviceListMaps) {
       _userDevices = {
         for (var dMap in deviceListMaps) dMap['id'] as String: Device.fromJson(dMap)
       };
       if (_selectedActiveDeviceId == null && _userDevices.isNotEmpty) {
         _selectedActiveDeviceId = _userDevices.keys.first;
-      } else if (_selectedActiveDeviceId != null && !_userDevices.containsKey(_selectedActiveDeviceId)) {
+      } else if (_selectedActiveDeviceId != null &&
+          !_userDevices.containsKey(_selectedActiveDeviceId)) {
         _selectedActiveDeviceId = null;
       } else if (_userDevices.isEmpty) {
         _selectedActiveDeviceId = null;
@@ -82,8 +85,45 @@ class DeviceProvider with ChangeNotifier {
     });
   }
 
+  /// Request the necessary permissions for BLE scanning / connecting and location.
+  /// This can be called by screens (e.g., DeviceScreen.initState) to prompt the user immediately.
+  Future<bool> requestRequiredPermissions() async {
+    debugPrint('DeviceProvider: Requesting required permissions...');
+    // On Android 12+ you need BLUETOOTH_SCAN, BLUETOOTH_CONNECT, optionally BLUETOOTH_ADVERTISE
+    // Location permissions may also be required depending on platform/version.
+    final Map<Permission, PermissionStatus> statuses = await [
+      Permission.bluetoothScan,
+      Permission.bluetoothConnect,
+      Permission.bluetoothAdvertise,
+      Permission.locationWhenInUse,
+      Permission.location,
+    ].request();
+
+    bool allGranted = statuses.values.every((s) => s.isGranted);
+    if (!allGranted) {
+      debugPrint('DeviceProvider: Not all permissions granted: $statuses');
+      _error = 'Bluetooth and/or location permissions denied.';
+      notifyListeners();
+      return false;
+    }
+
+    // Also ensure location services are enabled (some Android devices require this).
+    final bool locationEnabled = await Geolocator.isLocationServiceEnabled();
+    if (!locationEnabled) {
+      _error = 'Location services (GPS) are OFF.';
+      notifyListeners();
+      return false;
+    }
+
+    _error = '';
+    notifyListeners();
+    return true;
+  }
+
   Future<bool> _checkBluetoothAndLocationState() async {
     _error = '';
+    notifyListeners();
+
     BluetoothAdapterState adapterState = await FlutterBluePlus.adapterState.first;
     if (adapterState != BluetoothAdapterState.on) {
       _error = 'Bluetooth is OFF. Please enable it.';
@@ -91,28 +131,17 @@ class DeviceProvider with ChangeNotifier {
       return false;
     }
 
-    final statuses = await [
-      Permission.bluetoothScan,
-      Permission.bluetoothConnect,
-      Permission.bluetoothAdvertise,
-      Permission.location
-    ].request();
-
-    if (statuses.values.any((status) => status.isDenied)) {
-      _error = 'Permissions are denied. Please grant them.';
-      notifyListeners();
-      return false;
-    }
-
-    if (!await Geolocator.isLocationServiceEnabled()) {
-      _error = 'Location services (GPS) are OFF.';
-      notifyListeners();
+    // Request runtime permissions and check location service
+    final granted = await requestRequiredPermissions();
+    if (!granted) {
+      // requestRequiredPermissions sets _error and notifies already
       return false;
     }
 
     return true;
   }
 
+  /// Scan for ESP32 devices (public). Ensures permissions and adapter state first.
   Future<void> scanForDevices() async {
     if (_isScanning) return;
 
@@ -125,6 +154,7 @@ class DeviceProvider with ChangeNotifier {
     _isScanning = true;
     notifyListeners();
 
+    // Fallback timeout to stop scan if callback didn't finish
     Timer(const Duration(seconds: 25), () {
       if (_isScanning) {
         _isScanning = false;
@@ -138,22 +168,45 @@ class DeviceProvider with ChangeNotifier {
       final scannedBtDevices = await _esp32Service.scanForDevices();
       _availableBleDevices = scannedBtDevices;
       _error = scannedBtDevices.isEmpty ? 'No devices found.' : '';
+      debugPrint('DeviceProvider: scanForDevices found ${scannedBtDevices.length} device(s)');
     } catch (e) {
       _error = 'Error during scan: ${e.toString()}';
+      debugPrint('DeviceProvider: scanForDevices error: $e');
     } finally {
       _isScanning = false;
       notifyListeners();
     }
   }
 
-  // MODIFIED: Now accepts optional BuildContext and passes it to ESP32Service
+  // ---------------------------
+  // Connection APIs (two forms)
+  // ---------------------------
+  //
+  // 1) Higher-level wrapper that accepts your app Device model (keeps compatibility)
+  // 2) Lower-level API that accepts a BluetoothDevice directly (safer / clearer)
+  //
+  // Both forward to the ESP32Service and ensure provider state is updated.
+
+  /// Legacy/compat wrapper: accept Device (app model). Uses Device.bluetoothDevice to connect.
+  /// Kept for compatibility with code that passes Device instances.
   Future<bool> connectToDevice(Device device, {BuildContext? context}) async {
-    debugPrint('DeviceProvider: connectToDevice START for ${device.name}');
-    
+    debugPrint('DeviceProvider: connectToDevice (Device) START for ${device.name}');
     if (device.bluetoothDevice == null) {
       debugPrint('DeviceProvider: No Bluetooth device available for ${device.name}');
       _error = 'No Bluetooth device available';
       notifyListeners();
+      return false;
+    }
+    return await connectToBluetoothDevice(device.bluetoothDevice!, context: context);
+  }
+
+  /// Preferred: connect using a BluetoothDevice directly.
+  Future<bool> connectToBluetoothDevice(BluetoothDevice btDevice, {BuildContext? context}) async {
+    debugPrint('DeviceProvider: connectToBluetoothDevice START for ${btDevice.platformName} (${btDevice.remoteId.str})');
+
+    // Make sure Bluetooth & permissions are OK before connecting
+    if (!await _checkBluetoothAndLocationState()) {
+      debugPrint('DeviceProvider: Permissions or Bluetooth off - abort connect');
       return false;
     }
 
@@ -161,39 +214,36 @@ class DeviceProvider with ChangeNotifier {
       _error = '';
       notifyListeners();
 
-      // Connect via ESP32Service and pass the context for automatic active device setting
-      bool connected = await _esp32Service.connectToDevice(
-        device.bluetoothDevice!, 
-        context: context, // Pass context here so ESP32Service can auto-set active device
-      );
-      
+      bool connected = await _esp32Service.connectToDevice(btDevice, context: context);
       if (connected) {
         _connectedBleDevice = _esp32Service.getConnectedDevice();
-        if (_connectedBleDevice != null) {
-          _listenToConnectionState(_connectedBleDevice!);
+        if (_connectedBleDevice == null) {
+          // Fallback: if esp32Service returned true but getConnectedDevice is null, use btDevice
+          _connectedBleDevice = btDevice;
         }
 
-        // Update the device status in user devices if it exists
-        if (_userDevices.containsKey(device.id)) {
-          _userDevices[device.id] = _userDevices[device.id]!.copyWith(
+        // Start listening to connection state
+        _listenToConnectionState(_connectedBleDevice!);
+
+        // If this BLE device is associated with a saved user Device, update its status
+        final deviceId = _connectedBleDevice!.remoteId.str;
+        if (_userDevices.containsKey(deviceId)) {
+          _userDevices[deviceId] = _userDevices[deviceId]!.copyWith(
             connectionStatus: ConnectionStatus.connected,
             lastConnected: DateTime.now(),
           );
         }
-        
-        debugPrint('DeviceProvider: Connected to ${device.name}');
-        
-        // The ESP32Service will automatically set the active device in AirQualityProvider
-        // when context is provided, so no need to do it here
-        
+
+        debugPrint('DeviceProvider: Connected to ${_connectedBleDevice!.remoteId.str}');
+        notifyListeners();
+        return true;
       } else {
         _error = 'Failed to connect to device';
         _connectedBleDevice = null;
-        debugPrint('DeviceProvider: Failed to connect to ${device.name}');
+        debugPrint('DeviceProvider: connectToBluetoothDevice FAILED for ${btDevice.remoteId.str}');
+        notifyListeners();
+        return false;
       }
-      
-      notifyListeners();
-      return connected;
     } catch (e) {
       _error = 'Connection error: ${e.toString()}';
       debugPrint('DeviceProvider: Connection error: $e');
@@ -213,8 +263,8 @@ class DeviceProvider with ChangeNotifier {
         _connectedBleDevice = _esp32Service.getConnectedDevice();
         if (_connectedBleDevice != null) {
           _listenToConnectionState(_connectedBleDevice!);
-          
-          // If context is provided, automatically set active device
+
+          // If context is provided, automatically set active device in AirQualityProvider
           if (context != null) {
             try {
               final airQualityProvider = Provider.of<AirQualityProvider>(context, listen: false);
@@ -278,85 +328,125 @@ class DeviceProvider with ChangeNotifier {
   void _listenToConnectionState(BluetoothDevice device) {
     _connectionStateSub?.cancel();
     _connectionStateSub = device.connectionState.listen((state) async {
+      debugPrint('DeviceProvider: connection state changed: $state for ${device.remoteId.str}');
       if (state == BluetoothConnectionState.disconnected) {
         _connectedBleDevice = null;
         notifyListeners();
+
+        // Try a quick auto-reconnect (best-effort)
         await Future.delayed(const Duration(seconds: 2));
         try {
           await device.connect(autoConnect: true);
           _connectedBleDevice = device;
           notifyListeners();
         } catch (e) {
-          debugPrint("Auto-reconnect failed: $e");
+          debugPrint("DeviceProvider: Auto-reconnect failed: $e");
         }
+      } else if (state == BluetoothConnectionState.connected) {
+        // mark connected
+        _connectedBleDevice = device;
+        if (_userDevices.containsKey(device.remoteId.str)) {
+          _userDevices[device.remoteId.str] = _userDevices[device.remoteId.str]!.copyWith(
+            connectionStatus: ConnectionStatus.connected,
+            lastConnected: DateTime.now(),
+          );
+        }
+        notifyListeners();
       }
     });
   }
 
   bool isConnected() => _connectedBleDevice?.isConnected == true;
-  BluetoothDevice? getConnectedDevice() => _connectedBleDevice;
 
-  /// Send SSID only to the device - MODIFIED to pass context
+  // ---------------------------
+  // Sending credentials APIs
+  // ---------------------------
+
+  /// Send SSID only to the device - Accepts BluetoothDevice (low-level)
   Future<bool> sendSsidToDevice(BluetoothDevice bleDevice, String ssid, {BuildContext? context}) async {
     _error = '';
     notifyListeners();
 
     try {
       // Ensure device is connected and pass context for auto-setting active device
-      bool connected = await _esp32Service.connectToDevice(bleDevice, context: context);
+      bool connected = await connectToBluetoothDevice(bleDevice, context: context);
       if (!connected) {
         _error = 'Connection failed.';
+        notifyListeners();
         return false;
       }
 
-      // Send SSID
+      // Send SSID via ESP32Service
       bool ssidSent = await _esp32Service.writeSsid(ssid: ssid);
       if (!ssidSent) {
         _error = 'Failed to send SSID.';
+        notifyListeners();
         return false;
       }
 
       _error = '';
+      notifyListeners();
       return true;
     } catch (e) {
       _error = 'Failed to send SSID: ${e.toString()}';
-      return false;
-    } finally {
       notifyListeners();
+      return false;
     }
   }
 
-  /// Send password only to the device - MODIFIED to pass context
+  /// Convenience wrapper: accept your Device model and send SSID (keeps compatibility)
+  Future<bool> sendSsidToDeviceFromModel(Device device, String ssid, {BuildContext? context}) async {
+    if (device.bluetoothDevice == null) {
+      _error = 'No Bluetooth device available for this Device model';
+      notifyListeners();
+      return false;
+    }
+    return await sendSsidToDevice(device.bluetoothDevice!, ssid, context: context);
+  }
+
+  /// Send password only to the device - Accepts BluetoothDevice (low-level)
   Future<bool> sendPasswordToDevice(BluetoothDevice bleDevice, String password, {BuildContext? context}) async {
     _error = '';
     notifyListeners();
 
     try {
       // Ensure device is connected and pass context for auto-setting active device
-      bool connected = await _esp32Service.connectToDevice(bleDevice, context: context);
+      bool connected = await connectToBluetoothDevice(bleDevice, context: context);
       if (!connected) {
         _error = 'Connection failed.';
+        notifyListeners();
         return false;
       }
 
-      // Send password
+      // Send password via ESP32Service
       bool passwordSent = await _esp32Service.writePassword(password: password);
       if (!passwordSent) {
         _error = 'Failed to send password.';
+        notifyListeners();
         return false;
       }
 
       _error = '';
+      notifyListeners();
       return true;
     } catch (e) {
       _error = 'Failed to send password: ${e.toString()}';
-      return false;
-    } finally {
       notifyListeners();
+      return false;
     }
   }
 
-  /// MODIFIED: Original provisioning method with context support
+  /// Convenience wrapper: accept your Device model and send password (keeps compatibility)
+  Future<bool> sendPasswordToDeviceFromModel(Device device, String password, {BuildContext? context}) async {
+    if (device.bluetoothDevice == null) {
+      _error = 'No Bluetooth device available for this Device model';
+      notifyListeners();
+      return false;
+    }
+    return await sendPasswordToDevice(device.bluetoothDevice!, password, context: context);
+  }
+
+  /// MODIFIED: Provisioning method with context support (low-level accepts BluetoothDevice)
   Future<bool> provisionNewDevice(
     BluetoothDevice bleDevice,
     String wifiSsid,
@@ -374,7 +464,7 @@ class DeviceProvider with ChangeNotifier {
 
     try {
       // Connect and pass context for auto-setting active device
-      bool connected = await _esp32Service.connectToDevice(bleDevice, context: context);
+      bool connected = await connectToBluetoothDevice(bleDevice, context: context);
       if (!connected) {
         _error = 'Connection failed.';
         return false;
@@ -410,10 +500,10 @@ class DeviceProvider with ChangeNotifier {
         _provisioningStatus = 'Connected to WiFi!';
         String deviceId = bleDevice.remoteId.str; // Use MAC address as device ID
         String userId = _auth.currentUser?.uid ?? '';
-if (userId.isEmpty) {
-  _error = 'User not logged in.';
-  return false;
-}
+        if (userId.isEmpty) {
+          _error = 'User not logged in.';
+          return false;
+        }
         await _firebaseService.saveUserDeviceAssociation(
           userId,
           deviceId,
@@ -436,6 +526,23 @@ if (userId.isEmpty) {
       await _esp32Service.disconnectFromDevice();
       notifyListeners();
     }
+  }
+
+  /// Convenience wrapper: accept your Device model and provision (keeps compatibility)
+  Future<bool> provisionNewDeviceFromModel(
+    Device device,
+    String wifiSsid,
+    String wifiPass,
+    String firebaseHost,
+    String firebaseApiKey, {
+    BuildContext? context,
+  }) async {
+    if (device.bluetoothDevice == null) {
+      _error = 'No Bluetooth device available for provisioning';
+      notifyListeners();
+      return false;
+    }
+    return await provisionNewDevice(device.bluetoothDevice!, wifiSsid, wifiPass, firebaseHost, firebaseApiKey, context: context);
   }
 
   void setSelectedActiveDevice(String? deviceId) {

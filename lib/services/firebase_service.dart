@@ -121,8 +121,12 @@ class FirebaseService {
     }
   }
 
-  /// Saves processed air quality data to RTDB for historical logging.
+  /// Saves processed air quality data to RTDB for historical logging (ignores rs == 0).
   Future<void> saveProcessedData(AirQualityData processedData, String deviceId) async {
+    if (processedData.rs == 0) {
+      debugPrint('FirebaseService: RS = 0, skipping saveProcessedData for device: $deviceId');
+      return;
+    }
     debugPrint('FirebaseService: Saving processed data to RTDB for device: $deviceId');
     try {
       final path = 'devices/$deviceId/processedSensorData'; // Separate path for processed history

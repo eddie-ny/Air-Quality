@@ -1,24 +1,25 @@
+import 'package:airquality/constants/gas_thresholds.dart';
 import 'package:flutter/foundation.dart';
 import '../services/notification_service.dart';
 // Adjust import path as needed
 
 class AirQualityNotificationHelper {
-  static final AirQualityNotificationHelper _instance = 
+  static final AirQualityNotificationHelper _instance =
       AirQualityNotificationHelper._internal();
-  
+
   factory AirQualityNotificationHelper() {
     return _instance;
   }
-  
+
   AirQualityNotificationHelper._internal();
 
   final NotificationService _notificationService = NotificationService();
-  
+
   // Track last notification times to avoid spam
   final Map<String, DateTime> _lastNotificationTimes = {};
-  
+
   // Minimum time between notifications for the same gas type (in minutes)
-  static const int minNotificationInterval = 5;
+  static const int minNotificationInterval = 3;
 
   /// Initialize the notification helper
   Future<void> initialize() async {
@@ -28,52 +29,48 @@ class AirQualityNotificationHelper {
   /// Check air quality data and send notifications if needed
   Future<void> checkAndNotify({
     required Map<String, dynamic> airQualityData,
-    required Map<String, bool> userSettings, // From your settings provider
+    required Map<String, bool> userSettings,
+    required Map<String, double> rsReadings,
     bool soundEnabled = true,
     bool vibrationEnabled = true,
   }) async {
-    debugPrint('AirQualityNotificationHelper: Checking air quality data...');
-    
-    // Define danger and warning thresholds for different gases
-    final Map<String, Map<String, double>> thresholds = {
-      'CO2': {'warning': 1000.0, 'danger': 5000.0}, // ppm
-      'CO': {'warning': 50.0, 'danger': 200.0}, // ppm
-      'NH3': {'warning': 25.0, 'danger': 50.0}, // ppm
-      'NO2': {'warning': 0.2, 'danger': 1.0}, // ppm
-      'temperature': {'warning': 35.0, 'danger': 40.0}, // Celsius
-      'humidity': {'warning': 80.0, 'danger': 90.0}, // %
-    };
+    // If any sensor is not ready (Rs = 0), skip everything
+    if (rsReadings.values.any((rs) => rs == 0)) {
+      debugPrint('Skipping all notifications: one or more Rs = 0');
+      return; // <-- do not proceed
+    }
 
-    // Check each gas type
-    for (String gasType in thresholds.keys) {
-      // Skip if user has disabled alerts for this gas
+    // Proceed only if all Rs are > 0
+    for (String gasType in airQualityData.keys) {
       if (!userSettings[gasType + '_alerts']! ?? true) continue;
-      
+
       final double? currentValue = _parseValue(airQualityData[gasType]);
-      if (currentValue == null) continue;
-      
-      final thresholdMap = thresholds[gasType]!;
-      final double warningLevel = thresholdMap['warning']!;
-      final double dangerLevel = thresholdMap['danger']!;
-      
-      // Check if we should send a notification
-      if (currentValue >= dangerLevel) {
+      final double? rsValue = rsReadings[gasType];
+
+      // Rs and value are guaranteed non-zero here, extra safety check
+      if (currentValue == null || rsValue == null || rsValue == 0) continue;
+
+      final thresholdsMap = GasThresholds.thresholds[gasType.toUpperCase()];
+      if (thresholdsMap == null) return; // gas not found
+      if (currentValue >= thresholdsMap['danger']!) {
         await _sendNotificationIfAllowed(
           gasType: gasType,
           level: 'danger',
           currentValue: currentValue,
-          threshold: dangerLevel,
+          threshold: thresholdsMap['danger']!,
           soundEnabled: soundEnabled,
           vibrationEnabled: vibrationEnabled,
+          rsValue: rsValue,
         );
-      } else if (currentValue >= warningLevel) {
+      } else if (currentValue >= thresholdsMap['warning']!) {
         await _sendNotificationIfAllowed(
           gasType: gasType,
           level: 'warning',
           currentValue: currentValue,
-          threshold: warningLevel,
+          threshold: thresholdsMap['warning']!,
           soundEnabled: soundEnabled,
           vibrationEnabled: vibrationEnabled,
+          rsValue: rsValue,
         );
       }
     }
@@ -96,18 +93,28 @@ class AirQualityNotificationHelper {
     required double threshold,
     required bool soundEnabled,
     required bool vibrationEnabled,
+    required double rsValue, // <-- Add Rs here
   }) async {
+    // Skip if Rs = 0 (additional safety check)
+    if (rsValue == 0) {
+      debugPrint('Skipping $gasType $level notification because Rs = 0');
+      return;
+    }
+
     final String key = '${gasType}_$level';
     final DateTime now = DateTime.now();
-    
+
     // Check if enough time has passed since last notification
     if (_lastNotificationTimes.containsKey(key)) {
       final DateTime lastTime = _lastNotificationTimes[key]!;
-      final int minutesSinceLastNotification = 
-          now.difference(lastTime).inMinutes;
-      
+      final int minutesSinceLastNotification = now
+          .difference(lastTime)
+          .inMinutes;
+
       if (minutesSinceLastNotification < minNotificationInterval) {
-        debugPrint('AirQualityNotificationHelper: Skipping $key notification (too recent)');
+        debugPrint(
+          'AirQualityNotificationHelper: Skipping $key notification (too recent)',
+        );
         return;
       }
     }
@@ -121,7 +128,7 @@ class AirQualityNotificationHelper {
       soundEnabled: soundEnabled,
       vibrationEnabled: vibrationEnabled,
     );
-    
+
     // Update last notification time
     _lastNotificationTimes[key] = now;
   }
@@ -141,11 +148,13 @@ class AirQualityNotificationHelper {
 
     if (level == 'danger') {
       title = '🚨 DANGER: High $gasType Detected!';
-      body = '$gasType level is ${currentValue.toStringAsFixed(1)} (threshold: ${threshold.toStringAsFixed(1)}). Take immediate action!';
+      body =
+          '$gasType level is ${currentValue.toStringAsFixed(1)} (threshold: ${threshold.toStringAsFixed(1)}). Take immediate action!';
       type = NotificationType.danger;
     } else {
       title = '⚠️ WARNING: Elevated $gasType';
-      body = '$gasType level is ${currentValue.toStringAsFixed(1)} (threshold: ${threshold.toStringAsFixed(1)}). Monitor closely.';
+      body =
+          '$gasType level is ${currentValue.toStringAsFixed(1)} (threshold: ${threshold.toStringAsFixed(1)}). Monitor closely.';
       type = NotificationType.warning;
     }
 
@@ -174,7 +183,7 @@ class AirQualityNotificationHelper {
     switch (status) {
       case 'connected':
         title = '✅ Device Connected';
-        body = deviceId != null 
+        body = deviceId != null
             ? 'Successfully connected to device: $deviceId'
             : 'Device connection established';
         type = NotificationType.info;
@@ -211,7 +220,7 @@ class AirQualityNotificationHelper {
   Duration? getTimeSinceLastNotification(String gasType, String level) {
     final String key = '${gasType}_$level';
     if (!_lastNotificationTimes.containsKey(key)) return null;
-    
+
     return DateTime.now().difference(_lastNotificationTimes[key]!);
   }
 }

@@ -472,28 +472,21 @@ class ESP32Service {
           try {
             final airQualityProvider = Provider.of<AirQualityProvider>(context, listen: false);
             String deviceId = device.remoteId.str; // Use MAC address as device ID
-            debugPrint("ESP32Service: Setting active device ID on reconnection: $deviceId");
+            debugPrint("ESP32Service: Setting active device ID after reconnection: $deviceId");
             airQualityProvider.setActiveDevice(deviceId);
           } catch (e) {
-            debugPrint("ESP32Service: Failed to set active device in AirQualityProvider on reconnection: $e");
+            debugPrint("ESP32Service: Failed to set active device after reconnection: $e");
           }
         }
 
-        debugPrint("ESP32Service: Reconnected and resubscribed successfully.");
         return device;
-      } else {
-        debugPrint("ESP32Service: Device not found for reconnection.");
-        return null;
       }
-    } catch (e) {
-      debugPrint("ESP32Service: Reconnection failed: $e");
       return null;
+    } catch (e) {
+      debugPrint("ESP32Service: reconnect ERROR: $e");
+      return null;
+    } finally {
+      debugPrint("ESP32Service: reconnectToKnownDevice END");
     }
-  }
-
-  void dispose() {
-    _statusStreamController.close();
-    _statusNotificationSubscription?.cancel();
-    _scanResultsSubscription?.cancel();
   }
 }
